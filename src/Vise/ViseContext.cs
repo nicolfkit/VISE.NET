@@ -37,7 +37,7 @@ public sealed unsafe partial class ViseContext
         }
     }
 
-    private static void WriteLog(HostApiV1* host, LogLevel level, string message)
+    internal static void WriteLog(HostApiV1* host, LogLevel level, string message)
     {
         if (host == null || host->Log == null)
         {
@@ -66,14 +66,16 @@ public sealed unsafe partial class ViseContext
         return s_callbackContext == this && QueryCapability(Encoding.UTF8.GetBytes(name));
     }
 
-    private bool QueryCapability(ReadOnlySpan<byte> name)
+    private bool QueryCapability(ReadOnlySpan<byte> name) => !_closed && QueryCapability(_host, name);
+
+    internal static bool QueryCapability(HostApiV1* host, ReadOnlySpan<byte> name)
     {
-        if (_closed || _host->QueryCapability == null)
+        if (host->QueryCapability == null)
             return false;
 
         int present = 0;
         fixed (byte* data = name)
-            return _host->QueryCapability(_host->Ctx, new StrView(data, name.Length), &present)
+            return host->QueryCapability(host->Ctx, new StrView(data, name.Length), &present)
                 == Status.Ok && present != 0;
     }
 
@@ -148,10 +150,11 @@ public sealed unsafe partial class ViseContext
         }
     }
 
-    internal void Load(ViseMod mod)
+    internal void Load(ViseMod mod, Action configure)
     {
         mod.Context = this;
         using var scope = new CallbackScope(this, script: false);
+        configure();
         mod.OnLoad();
     }
 
@@ -170,22 +173,45 @@ public sealed unsafe partial class ViseContext
         catch (Exception ex) { Fault(ex); }
     }
 
+    internal bool Disabled => _disabled;
+
+    internal void RunCallback(Action callback)
+    {
+        if (_disabled)
+            return;
+        try
+        {
+            using var scope = new CallbackScope(this, script: true);
+            callback();
+        }
+        catch (Exception ex) { Fault(ex); }
+    }
+
     private void Fault(Exception ex)
     {
         Report(_host, $"[{_name}] callback failed", ex);
         if (++_failures == 3)
         {
-            CloseCallbacks();
+            StopCallbacks();
+            RemoveRegistrations();
             Log("Disabled after three callback failures.", LogLevel.Error);
         }
     }
 
-    private void CloseCallbacks()
+    private void StopCallbacks()
     {
         lock (_lifetime)
         {
             _disabled = true;
             _ticks.Close();
+        }
+    }
+
+    private void RemoveRegistrations()
+    {
+        lock (_lifetime)
+        {
+            _keys.Clear();
             foreach (var subscription in _subscriptions.ToArray())
                 subscription.Dispose();
         }
@@ -217,7 +243,7 @@ public sealed unsafe partial class ViseContext
 
     internal void Close(ViseMod? mod)
     {
-        CloseCallbacks();
+        StopCallbacks();
         try
         {
             using var scope = new CallbackScope(this, script: false);
@@ -226,6 +252,7 @@ public sealed unsafe partial class ViseContext
         catch (Exception ex) { Report(_host, $"[{_name}] unloading failed", ex); }
         finally
         {
+            RemoveRegistrations();
             lock (_lifetime)
                 _closed = true;
         }

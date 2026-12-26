@@ -1,20 +1,31 @@
+using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 using Vise;
 using Vise.Interop;
 
-// One offline plugin session. Only the script thread drives these callbacks.
+internal enum NativeSupport { Unavailable, Available, MissingSlot }
+
+// One session at a time. Registration and shutdown happen with dispatch paused.
 internal static unsafe class MockHost
 {
+    private delegate void Hud(DrawApiV1* draw);
+    private static readonly Dictionary<Handle, Hud> hud = [];
+    private static readonly Dictionary<Handle, Action<uint, int, uint>> keys = [];
     private static readonly Dictionary<Handle, Action<double>> ticks = [];
     private static readonly Dictionary<Handle, Action<StrView, StrView>> events = [];
     private static readonly void* context = (void*)0x1234;
     private static uint nextId;
     private static Exception? failure;
-    private static bool inTick;
+    [ThreadStatic] private static bool inTick;
 
-    public static readonly List<string> Logs = [];
+    public static readonly ConcurrentQueue<string> Logs = new();
+    public static bool MenuCapabilities = true;
+    public static NativeSupport Natives;
+    public static readonly List<(ulong Group, ulong Control)> DisabledControls = [];
+    public static int HudCount => hud.Count;
+    public static int KeyCount => keys.Count;
     public static int TickCount => ticks.Count;
     public static int EventCount => events.Count;
 
@@ -26,11 +37,16 @@ internal static unsafe class MockHost
         Ctx = context,
         Log = &Log,
         QueryCapability = &QueryCapability,
+        InvokeNative = Natives == NativeSupport.MissingSlot ? null : &InvokeNative,
         RegisterTick = &RegisterTick,
         UnregisterTick = &UnregisterTick,
         SubscribeEvent = &SubscribeEvent,
         UnsubscribeEvent = &UnsubscribeEvent,
-        EmitEvent = &EmitEvent
+        EmitEvent = &EmitEvent,
+        RegisterHud = &RegisterHud,
+        UnregisterHud = &UnregisterHud,
+        RegisterKey = &RegisterKey,
+        UnregisterKey = &UnregisterKey
     };
 
     // Report mock failures from the managed test runner, never through an ABI frame.
@@ -45,15 +61,17 @@ internal static unsafe class MockHost
         }
         catch (Exception ex)
         {
-            failure ??= ex;
+            RecordFailure(ex);
             return Status.Internal;
         }
     }
 
+    internal static void RecordFailure(Exception ex) => Interlocked.CompareExchange(ref failure, ex, null);
+
     public static void CheckCallbacks()
     {
-        if (failure != null)
-            throw new Exception("Mock host callback failed", failure);
+        if (Volatile.Read(ref failure) is { } error)
+            throw new Exception("Mock host callback failed", error);
     }
 
     private static string Read(StrView view) =>
@@ -61,13 +79,82 @@ internal static unsafe class MockHost
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void Log(void* ctx, LogLevel level, StrView message) =>
-        Guard(ctx, () => Logs.Add(Read(message)));
+        Guard(ctx, () => Logs.Enqueue(Read(message)));
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static Status QueryCapability(void* ctx, StrView name, int* present) =>
-        Guard(ctx, () => *present = Read(name) is "events" or "script_tick" ? 1 : 0);
+        Guard(ctx, () => *present = Read(name) switch
+        {
+            "events" or "script_tick" => 1,
+            "keyboard" or "overlay_draw" when MenuCapabilities => 1,
+            "natives" when Natives != NativeSupport.Unavailable => 1,
+            _ => 0
+        });
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static Status InvokeNative(void* ctx, ulong hash, NativeCtxV1* call) => Guard(ctx, () =>
+    {
+        if (!inTick || Natives != NativeSupport.Available)
+            throw new Exception("Native invocation outside a supported script tick");
+        if (hash != 0xF863094301664992 || call == null || call->Size != sizeof(NativeCtxV1) ||
+            call->ArgCount != 3 || call->ReturnCount != 0 || call->Flags != 0 || call->Args[2] != 1)
+            throw new Exception($"Invalid disable-control invocation (native 0x{hash:X16})");
+        DisabledControls.Add((call->Args[0], call->Args[1]));
+        // Make reuse of the previous call's outputs observable.
+        call->ReturnCount = 1;
+    });
 
     private static Handle NewHandle() => new() { Id = ++nextId, Generation = 17 };
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static Status RegisterHud(void* ctx, delegate* unmanaged[Cdecl]<void*, DrawApiV1*, void> fn,
+        void* user, Handle* handle) => Guard(ctx, () =>
+    {
+        if (fn == null || handle == null)
+            throw new Exception("Invalid HUD registration");
+        *handle = NewHandle();
+        hud.Add(*handle, draw => fn(user, draw));
+    });
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static Status UnregisterHud(void* ctx, Handle handle) => Guard(ctx, () =>
+    {
+        if (!hud.Remove(handle))
+            throw new Exception("Unknown or stale HUD handle");
+    });
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static Status RegisterKey(void* ctx, delegate* unmanaged[Cdecl]<void*, uint, int, uint, void> fn,
+        void* user, Handle* handle) => Guard(ctx, () =>
+    {
+        if (fn == null || handle == null)
+            throw new Exception("Invalid key registration");
+        *handle = NewHandle();
+        keys.Add(*handle, (vk, down, mods) => fn(user, vk, down, mods));
+    });
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static Status UnregisterKey(void* ctx, Handle handle) => Guard(ctx, () =>
+    {
+        if (!keys.Remove(handle))
+            throw new Exception("Unknown or stale key handle");
+    });
+
+    public static void Key(uint vk, int down, uint modifiers = 0)
+    {
+        foreach (var callback in keys.Values)
+            callback(vk, down, modifiers);
+        CheckCallbacks();
+    }
+
+    public static DrawCommand[] Render(float width = 1920, float height = 1080, bool legacy = false)
+    {
+        DrawApiV1 draw = Recorder.Begin(width, height, legacy);
+        foreach (var callback in hud.Values)
+            callback(&draw);
+        CheckCallbacks();
+        return Recorder.End();
+    }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static Status RegisterTick(void* ctx, delegate* unmanaged[Cdecl]<void*, double, void> fn,

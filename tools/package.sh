@@ -18,7 +18,7 @@ stage="$MIRROR/build/stage"
 rm -rf "$stage"
 mkdir -p "$stage/plugins" "$stage/dotnet/host" "$stage/dotnet/mods/HelloMod" "$stage/dotnet/runtime"
 cp "$(find "$MIRROR/build/pkg" -name vise-dotnet.asi)" "$stage/plugins/"
-cp "$MIRROR"/build/pkg-host/{Vise.dll,Vise.Host.dll,Vise.Host.deps.json,Vise.Host.runtimeconfig.json} "$stage/dotnet/host/"
+cp "$MIRROR"/build/pkg-host/{Vise.dll,Vise.Manager.dll,Vise.Host.dll,Vise.Host.deps.json,Vise.Host.runtimeconfig.json} "$stage/dotnet/host/"
 cp "$MIRROR"/build/pkg-mod/HelloMod.{dll,deps.json} "$stage/dotnet/mods/HelloMod/"
 
 # Private .NET runtime: newest installed 10.x, so the runner needs no .NET install.

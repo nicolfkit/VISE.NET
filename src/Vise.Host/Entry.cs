@@ -1,14 +1,14 @@
-using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Vise.Interop;
+using Vise.Manager;
 
 namespace Vise.Host;
 
 public static unsafe class Entry
 {
     // One session per native plugin. VISE pauses dispatch during init and shutdown.
-    private static Session? s_session;
+    private static volatile Session? s_session;
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     public static Status Initialize(BootV1* boot, ManagedV1* managed)
@@ -38,7 +38,7 @@ public static unsafe class Entry
             }
 
             string modsDir = boot->ModsDir.ToString();
-            session = new Session(host);
+            session = new Session(host, modsDir);
             Handle tick = default;
             Status status = host->RegisterTick(host->Ctx, &Tick, (void*)session.Token, &tick);
             if (status != Status.Ok)
@@ -47,7 +47,7 @@ public static unsafe class Entry
                 return Status.Internal;
 
             session.TickHandle = tick;
-            session.LoadMods(modsDir);
+            session.Start();
             s_session = session;
             managed->Shutdown = &Shutdown;
             return Status.Ok;
@@ -67,9 +67,9 @@ public static unsafe class Entry
         try
         {
             if (s_session is { } session && session.Token == (nint)user)
-                session.Tick(dtSeconds);
+                session.Manager.Tick(session.Host, dtSeconds);
         }
-        catch (Exception ex) { ViseContext.Report(s_session == null ? null : s_session.Host, "Tick failed", ex); }
+        catch (Exception ex) { Fail("Tick failed", ex); }
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
@@ -81,78 +81,80 @@ public static unsafe class Entry
         catch (Exception ex) { ViseContext.Report(session == null ? null : session.Host, "Shutdown failed", ex); }
     }
 
-    private sealed class Session(HostApiV1* host)
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void Key(void* user, uint vk, int down, uint modifiers)
     {
-        private readonly List<(ModLoadContext Loader, ViseMod Mod)> _mods = [];
+        try
+        {
+            if (s_session is { } session && session.Token == (nint)user)
+                session.Manager.Key(vk, down, modifiers);
+        }
+        catch (Exception ex) { Fail("Key callback failed", ex); }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void Hud(void* user, DrawApiV1* draw)
+    {
+        try
+        {
+            if (s_session is { } session && session.Token == (nint)user)
+                session.Manager.Draw(draw);
+        }
+        catch (Exception ex) { Fail("HUD callback failed", ex); }
+    }
+
+    private static void Fail(string message, Exception ex)
+    {
+        var session = s_session;
+        try { session?.Manager.Abort(); }
+        catch { /* Do not unwind through VISE. */ }
+        ViseContext.Report(session == null ? null : session.Host, message, ex);
+    }
+
+    private sealed class Session(HostApiV1* host, string modsDir)
+    {
         private static nint s_nextToken;
         internal readonly nint Token = ++s_nextToken;
-        internal HostApiV1* Host { get; private set; } = host;
+        internal readonly HostApiV1* Host = host;
+        internal readonly ModManager Manager = new(host, modsDir);
         internal Handle TickHandle;
+        private Handle _key;
+        private Handle _hud;
 
-        internal void LoadMods(string modsDir)
+        internal void Start()
         {
-            if (!Directory.Exists(modsDir))
-                return;
+            Handle key = default, hud = default;
+            if (Host->RegisterKey != null && Host->UnregisterKey != null &&
+                ViseContext.QueryCapability(Host, "keyboard"u8) &&
+                Host->RegisterKey(Host->Ctx, &Key, (void*)Token, &key) == Status.Ok)
+                _key = key;
 
-            foreach (string dir in Directory.GetDirectories(Path.GetFullPath(modsDir)).Order(StringComparer.Ordinal))
-            {
-                string name = Path.GetFileName(dir);
-                string path = Path.Combine(dir, name + ".dll");
-                if (!File.Exists(path))
-                    continue;
+            if (_key.Id != 0 && Host->RegisterHud != null && Host->UnregisterHud != null &&
+                ViseContext.QueryCapability(Host, "overlay_draw"u8) &&
+                Host->RegisterHud(Host->Ctx, &Hud, (void*)Token, &hud) == Status.Ok)
+                _hud = hud;
 
-                ModLoadContext? loader = null;
-                ViseContext? context = null;
-                ViseMod? mod = null;
-                try
-                {
-                    loader = new ModLoadContext(path);
-                    mod = loader.CreateMod();
-                    var info = mod.GetType().GetCustomAttribute<ViseModInfoAttribute>();
-                    context = new ViseContext(Host, info?.Name ?? name);
-                    context.Load(mod);
-                    _mods.Add((loader, mod));
-                }
-                catch (Exception ex)
-                {
-                    ViseContext.Report(Host, $"Failed to load {path}", ex);
-                    Unload(loader, context, mod);
-                }
-            }
-        }
+            Manager.HudAvailable = _hud.Id != 0;
+            if (!Manager.HudAvailable)
+                ViseContext.WriteLog(Host, LogLevel.Warn,
+                    "[Vise.Manager] Menu unavailable. The host needs keyboard and overlay_draw support.");
 
-        internal void Tick(double dtSeconds)
-        {
-            foreach (var (_, mod) in _mods)
-                mod.Context.Tick(mod, dtSeconds);
+            Manager.Start();
         }
 
         internal void Stop(bool quarantined = false)
         {
-            if (quarantined)
+            Manager.Abort();
+            if (!quarantined)
             {
-                Host = null;
-                foreach (var (_, mod) in _mods)
-                    mod.Context.Detach();
+                if (_key.Id != 0)
+                    Host->UnregisterKey(Host->Ctx, _key);
+                if (_hud.Id != 0)
+                    Host->UnregisterHud(Host->Ctx, _hud);
+                if (TickHandle.Id != 0)
+                    Host->UnregisterTick(Host->Ctx, TickHandle);
             }
-            else if (TickHandle.Id != 0)
-                Host->UnregisterTick(Host->Ctx, TickHandle);
-
-            for (int i = _mods.Count - 1; i >= 0; --i)
-            {
-                var (loader, mod) = _mods[i];
-                Unload(loader, mod.Context, mod);
-            }
-            _mods.Clear();
-        }
-
-        private void Unload(ModLoadContext? loader, ViseContext? context, ViseMod? mod)
-        {
-            try { context?.Close(mod); }
-            catch (Exception ex) { ViseContext.Report(Host, "Mod cleanup failed", ex); }
-
-            try { loader?.Unload(); }
-            catch (Exception ex) { ViseContext.Report(Host, "Assembly unload failed", ex); }
+            Manager.Stop(quarantined);
         }
     }
 }

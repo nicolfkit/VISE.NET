@@ -18,6 +18,12 @@ foreach(scenario ok hot private empty-private missing-host no-runtime bad-config
                 "${CMAKE_CURRENT_BINARY_DIR}/run" ${scenario})
 endforeach()
 
+# vise_core.dll stand-in for the mod manager's input capture.
+add_library(fake_core MODULE fake_core.cpp)
+set_target_properties(fake_core PROPERTIES PREFIX "" OUTPUT_NAME vise_core)
+vise_strict(fake_core)
+add_dependencies(host_test fake_core)
+
 # End to end against the real managed build, when its output folders are given.
 if(VISE_DOTNET_REAL_HOST_DIR AND VISE_DOTNET_REAL_MOD_DIR)
     add_test(NAME host.real
@@ -26,4 +32,8 @@ if(VISE_DOTNET_REAL_HOST_DIR AND VISE_DOTNET_REAL_MOD_DIR)
     add_test(NAME host.real-reinit
         COMMAND host_test "$<TARGET_FILE:vise-dotnet>" "${VISE_DOTNET_REAL_HOST_DIR}"
                 "${CMAKE_CURRENT_BINARY_DIR}/run" real-reinit "${VISE_DOTNET_REAL_MOD_DIR}")
+    add_test(NAME host.menu
+        COMMAND host_test "$<TARGET_FILE:vise-dotnet>" "${VISE_DOTNET_REAL_HOST_DIR}"
+                "${CMAKE_CURRENT_BINARY_DIR}/run" menu "${VISE_DOTNET_REAL_MOD_DIR}"
+                "$<TARGET_FILE:fake_core>")
 endif()

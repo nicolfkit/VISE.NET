@@ -5,10 +5,13 @@
   <ItemGroup>
     <ProjectReference Include="../../src/Vise.Host/Vise.Host.csproj" />
     <!-- Build the mods without letting the test runner resolve them in its own load context. -->
-    <ProjectReference Include="../FixtureMod/FixtureMod.csproj;../ThrowingMod/ThrowingMod.csproj"
+    <ProjectReference Include="../FixtureMod/FixtureMod.csproj;../ThrowingMod/ThrowingMod.csproj;../SettingsMod/SettingsMod.csproj"
                       ReferenceOutputAssembly="false" OutputItemType="Fixture" />
+    <ProjectReference Include="../UpdatedMod/UpdatedMod.csproj"
+                      ReferenceOutputAssembly="false" OutputItemType="Replacement" />
   </ItemGroup>
   <Target Name="StageFixtures" AfterTargets="Build">
-    <Copy SourceFiles="@(Fixture)" DestinationFiles="@(Fixture->'$(TargetDir)mods/%(Filename)/%(Filename)%(Extension)')" />
+    <Copy SourceFiles="@(Fixture)" DestinationFolder="$(TargetDir)fixtures" />
+    <Copy SourceFiles="@(Replacement)" DestinationFolder="$(TargetDir)updated" />
   </Target>
 </Project>

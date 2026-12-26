@@ -19,6 +19,9 @@ public abstract class ViseMod
 {
     public ViseContext Context { get; internal set; } = null!;
 
+    /// <summary>Return the same settings instance each time. Saved values are applied before OnLoad.</summary>
+    public virtual object? Settings => null;
+    public virtual void OnSettingsChanged(string name) { }
     public virtual void OnLoad() { }
     public virtual void OnTick(double dtSeconds) { }
     /// <summary>Clean up synchronously, including after a partially completed OnLoad.</summary>

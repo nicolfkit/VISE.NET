@@ -2,15 +2,22 @@ using System.Text;
 using Vise.Host;
 using Vise.Interop;
 
-internal static unsafe class Program
+internal static unsafe partial class Program
 {
     private static int Main(string[] args)
     {
         try
         {
-            Layout.Check(args.Single());
+            Layout.Check(args[0]);
+            using var install = new Install();
+            install.Add("FixtureMod");
+            install.Add("ThrowingMod");
             CheckCompatibility();
-            RunSession();
+            install.Run(CheckLifecycle);
+            ExpectLog("fixture unloaded");
+            ExpectLog("intentional unload failure");
+            Console.WriteLine("PASS shutdown and registration cleanup");
+            CheckManager(args[1]);
             return 0;
         }
         catch (Exception ex)
@@ -22,10 +29,10 @@ internal static unsafe class Program
         }
     }
 
-    private static Status Initialize(HostApiV1* host, ManagedV1* managed)
+    private static Status Initialize(HostApiV1* host, ManagedV1* managed, string root)
     {
-        byte[] hostPath = Encoding.UTF8.GetBytes(AppContext.BaseDirectory);
-        byte[] modsPath = Encoding.UTF8.GetBytes(Path.Combine(AppContext.BaseDirectory, "mods"));
+        byte[] hostPath = Encoding.UTF8.GetBytes(Path.Combine(root, "host"));
+        byte[] modsPath = Encoding.UTF8.GetBytes(Path.Combine(root, "mods"));
         fixed (byte* h = hostPath, m = modsPath)
         {
             BootV1 boot = new()
@@ -52,68 +59,108 @@ internal static unsafe class Program
         static void Reject(HostApiV1 host, string reason)
         {
             ManagedV1 managed = new() { Size = (uint)sizeof(ManagedV1) };
-            Status status = Initialize(&host, &managed);
+            Status status = Initialize(&host, &managed, AppContext.BaseDirectory);
             MockHost.CheckCallbacks();
             Require(status == Status.AbiMismatch, $"Expected ABI mismatch for {reason}, got {status}");
-            Require(MockHost.TickCount == 0 && MockHost.EventCount == 0, $"Leaked registrations for {reason}");
+            Require(MockHost.TickCount == 0 && MockHost.EventCount == 0 &&
+                    MockHost.HudCount == 0 && MockHost.KeyCount == 0, $"Leaked registrations for {reason}");
         }
     }
 
-    private static void RunSession()
+    private sealed class Install : IDisposable
     {
-        // Keep the host table alive until shutdown returns. Boot strings are borrowed only during init.
-        HostApiV1 api = MockHost.CreateApi();
-        ManagedV1 managed = new() { Size = (uint)sizeof(ManagedV1) };
-        Status status = Initialize(&api, &managed);
-        Require(status == Status.Ok, $"Initialize returned {status}");
-        Require(managed.Shutdown != null, "Missing shutdown callback");
-        try
+        private readonly DirectoryInfo root = Directory.CreateTempSubdirectory("vise-qa-");
+        public string Mods => Path.Combine(root.FullName, "mods");
+        public string Config => Path.Combine(root.FullName, "config");
+
+        public Install()
         {
+            root.CreateSubdirectory("host");
+            Directory.CreateDirectory(Mods);
+            Directory.CreateDirectory(Config);
+        }
+
+        public void Add(string name, bool updated = false)
+        {
+            var dir = Directory.CreateDirectory(Path.Combine(Mods, name));
+            string source = Path.Combine(AppContext.BaseDirectory, updated ? "updated" : "fixtures", name + ".dll");
+            File.Copy(source, Path.Combine(dir.FullName, name + ".dll"), overwrite: true);
+        }
+
+        public void Run(Action test, bool nullSlots = false, bool capabilities = true,
+            NativeSupport natives = NativeSupport.Unavailable)
+        {
+            MockHost.Logs.Clear();
+            MockHost.MenuCapabilities = capabilities;
+            MockHost.Natives = natives;
+            MockHost.DisabledControls.Clear();
+            // Keep the host table alive until shutdown. Only the boot strings are borrowed during init.
+            HostApiV1 api = MockHost.CreateApi();
+            if (nullSlots)
+            {
+                api.RegisterHud = null;
+                api.RegisterKey = null;
+            }
+            ManagedV1 managed = new() { Size = (uint)sizeof(ManagedV1) };
+            Status status = Initialize(&api, &managed, root.FullName);
+            Require(status == Status.Ok, $"Initialize returned {status}");
+            Require(managed.Shutdown != null, "Missing shutdown callback");
+            try
+            {
+                MockHost.CheckCallbacks();
+                test();
+            }
+            finally
+            {
+                managed.Shutdown();
+            }
+
             MockHost.CheckCallbacks();
-            Require(MockHost.TickCount > 0 && MockHost.EventCount > 0, "Missing host registrations");
-            ExpectLog("fixture loaded");
-            ExpectLog("thrower loaded");
-            Console.WriteLine("PASS Initialize and mod discovery");
-
-            MockHost.Send("qa.é", "\"café 🍵\"");
-            MockHost.Send("qa.fail", "");
-            ExpectLog("intentional event failure");
-            MockHost.Tick(0.125);
-            ExpectLog("intentional tick failure");
-            ExpectLog("fixture tick 1 received qa.é \"café 🍵\"");
-            ExpectLog("fixture resumed", 0);
-
-            MockHost.Tick(0.125);
-            ExpectLog("fixture resumed after 1 ticks");
-            ExpectLog("fixture tick 2 received qa.é 42");
-            Console.WriteLine("PASS tick continuation and UTF-8 event round trip");
-
-            for (int i = 3; i <= 6; i++)
-                MockHost.Tick(0.125);
-
-            int attempts = CountLogs("thrower tick started");
-            Require(attempts is > 0 and < 6, $"Expected the throwing mod to stop, saw {attempts} ticks");
-            MockHost.Send("qa.fail", "");
-            MockHost.Send("qa.é", "true");
-            MockHost.Tick(0.125);
-            ExpectLog("thrower event started");
-            ExpectLog("thrower tick started", attempts);
-            ExpectLog("intentional tick failure", attempts);
-            ExpectLog("fixture tick 7 received qa.é true");
-            ExpectLog("fixture tick ", 7);
-            Console.WriteLine("PASS isolation of the throwing mod");
-        }
-        finally
-        {
-            managed.Shutdown();
+            foreach (string line in MockHost.Logs.Where(line => line.Contains("] probe ")))
+                Require(line.EndsWith($"thread={Environment.CurrentManagedThreadId}"), $"Mod called off tick thread: {line}");
+            Require(MockHost.TickCount == 0 && MockHost.EventCount == 0 &&
+                    MockHost.HudCount == 0 && MockHost.KeyCount == 0,
+                $"Leaked registrations: tick={MockHost.TickCount}, events={MockHost.EventCount}, " +
+                $"HUD={MockHost.HudCount}, key={MockHost.KeyCount}");
         }
 
-        MockHost.CheckCallbacks();
-        ExpectLog("fixture unloaded");
-        ExpectLog("intentional unload failure");
-        Require(MockHost.TickCount == 0 && MockHost.EventCount == 0,
-            $"Shutdown leaked {MockHost.TickCount} ticks and {MockHost.EventCount} subscriptions");
-        Console.WriteLine("PASS shutdown and registration cleanup");
+        public void Dispose() => root.Delete(recursive: true);
+    }
+
+    private static void CheckLifecycle()
+    {
+        Require(MockHost.TickCount > 0 && MockHost.EventCount > 0, "Missing host registrations");
+        ExpectLog("fixture loaded");
+        ExpectLog("thrower loaded");
+        Console.WriteLine("PASS Initialize and mod discovery");
+
+        MockHost.Send("qa.é", "\"café 🍵\"");
+        MockHost.Send("qa.fail", "");
+        ExpectLog("intentional event failure");
+        MockHost.Tick(0.125);
+        ExpectLog("intentional tick failure");
+        ExpectLog("fixture tick 1 received qa.é \"café 🍵\"");
+        ExpectLog("fixture resumed", 0);
+
+        MockHost.Tick(0.125);
+        ExpectLog("fixture resumed after 1 ticks");
+        ExpectLog("fixture tick 2 received qa.é 42");
+        Console.WriteLine("PASS tick continuation and UTF-8 event round trip");
+
+        for (int i = 3; i <= 6; i++)
+            MockHost.Tick(0.125);
+
+        int attempts = CountLogs("thrower tick started");
+        Require(attempts is > 0 and < 6, $"Expected the throwing mod to stop, saw {attempts} ticks");
+        MockHost.Send("qa.fail", "");
+        MockHost.Send("qa.é", "true");
+        MockHost.Tick(0.125);
+        ExpectLog("thrower event started");
+        ExpectLog("thrower tick started", attempts);
+        ExpectLog("intentional tick failure", attempts);
+        ExpectLog("fixture tick 7 received qa.é true");
+        ExpectLog("fixture tick ", 7);
+        Console.WriteLine("PASS isolation of the throwing mod");
     }
 
     private static int CountLogs(string text) => MockHost.Logs.Count(line => line.Contains(text));

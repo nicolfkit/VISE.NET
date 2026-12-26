@@ -1,15 +1,21 @@
 // Loads vise-dotnet.asi with a fake host table from a runner folder with a
 // non-ASCII name.
-//   host_test <asi> <host files dir> <work dir> <scenario> [HelloMod build dir]
-// The "real" scenario takes the real Vise.Host and HelloMod instead of the stub.
+//   host_test <asi> <host files dir> <work dir> <scenario> [HelloMod build dir] [fake core]
+// The "real" scenarios take the real Vise.Host and HelloMod instead of the stub.
+// "menu" drives the built-in mod manager (menu_scenario.h).
 
 #include <windows.h>
 
 #include <vise.h>
 
 #include <algorithm>
+#include <atomic>
+#include <condition_variable>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
+#include <functional>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -37,7 +43,23 @@ struct Event {
     void *user;
 };
 
+struct Hud {
+    uint32_t id;
+    vise_hud_fn fn;
+    void *user;
+};
+
+struct Key {
+    uint32_t id;
+    vise_key_fn fn;
+    void *user;
+};
+
+std::mutex g_log_mutex;
 std::vector<Line> g_lines;
+std::vector<Hud> g_huds;
+std::vector<Key> g_keys;
+bool g_menu_host = false;
 std::vector<Tick> g_ticks;
 std::vector<Event> g_events;
 uint32_t g_next_id = 0;
@@ -49,6 +71,7 @@ const void *stack_base()
 
 void VISE_CALL fake_log(void *, vise_log_level_t level, vise_str_view_t message)
 {
+    std::lock_guard lock(g_log_mutex);
     g_lines.push_back({std::string(message.data, message.len), stack_base()});
     // Thousands of queued echoes would drown the output.
     if (g_lines.back().text.find("event echo bulk") == std::string::npos)
@@ -68,9 +91,36 @@ vise_status_t VISE_CALL fake_unregister_tick(void *, vise_handle_t handle)
                                                                                     : VISE_ERR_NOT_FOUND;
 }
 
-vise_status_t VISE_CALL fake_query_capability(void *, vise_str_view_t, int32_t *present)
+vise_status_t VISE_CALL fake_register_hud(void *, vise_hud_fn fn, void *user, vise_handle_t *handle)
 {
-    *present = 0;
+    g_huds.push_back({++g_next_id, fn, user});
+    *handle = {g_next_id, 1};
+    return VISE_OK;
+}
+
+vise_status_t VISE_CALL fake_unregister_hud(void *, vise_handle_t handle)
+{
+    return std::erase_if(g_huds, [&](const Hud &h) { return h.id == handle.id; }) ? VISE_OK
+                                                                                  : VISE_ERR_NOT_FOUND;
+}
+
+vise_status_t VISE_CALL fake_register_key(void *, vise_key_fn fn, void *user, vise_handle_t *handle)
+{
+    g_keys.push_back({++g_next_id, fn, user});
+    *handle = {g_next_id, 1};
+    return VISE_OK;
+}
+
+vise_status_t VISE_CALL fake_unregister_key(void *, vise_handle_t handle)
+{
+    return std::erase_if(g_keys, [&](const Key &k) { return k.id == handle.id; }) ? VISE_OK
+                                                                                 : VISE_ERR_NOT_FOUND;
+}
+
+vise_status_t VISE_CALL fake_query_capability(void *, vise_str_view_t name, int32_t *present)
+{
+    const std::string_view capability(name.data, name.len);
+    *present = g_menu_host && (capability == "keyboard" || capability == "overlay_draw");
     return VISE_OK;
 }
 
@@ -240,14 +290,16 @@ void make_private_runtime(const fs::path &root)
     }
 }
 
+#include "menu_scenario.h"
+
 } // namespace
 
 int wmain(int argc, wchar_t **argv)
 {
     SetConsoleOutputCP(CP_UTF8);
     std::setvbuf(stdout, nullptr, _IONBF, 0);
-    if (argc != 5 && argc != 6) {
-        std::puts("usage: host_test <asi> <host files dir> <work dir> <scenario> [mod dir]");
+    if (argc < 5 || argc > 7) {
+        std::puts("usage: host_test <asi> <host files dir> <work dir> <scenario> [mod dir] [fake core]");
         return 2;
     }
     const std::wstring_view scenario = argv[4];
@@ -261,7 +313,7 @@ int wmain(int argc, wchar_t **argv)
     fs::copy_file(argv[1], asi);
     if (scenario != L"missing-host")
         copy_tree(argv[2], runner / L"dotnet" / L"host");
-    if (argc == 6)
+    if (argc >= 6)
         copy_tree(argv[5], runner / L"dotnet" / L"mods" / L"HelloMod");
     if (scenario == L"bad-config") {
         FILE *file = nullptr;
@@ -316,6 +368,19 @@ int wmain(int argc, wchar_t **argv)
     }
     vise_plugin_info_v1 info{};
     info.size = sizeof(info);
+
+    if (scenario == L"menu") {
+        if (argc != 7) {
+            std::puts("the menu scenario needs the mod dir and the fake core");
+            return 2;
+        }
+        g_menu_host = true;
+        host.register_hud = fake_register_hud;
+        host.unregister_hud = fake_unregister_hud;
+        host.register_key = fake_register_key;
+        host.unregister_key = fake_unregister_key;
+        return run_menu(runner, argv[6], init, shutdown, host, info);
+    }
 
     if (scenario == L"abi") {
         host.abi_minor = VISE_ABI_MINOR - 1;

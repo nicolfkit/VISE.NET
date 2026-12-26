@@ -4,5 +4,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Vise/Vise.csproj" />
+    <ProjectReference Include="../Vise.Manager/Vise.Manager.csproj" />
   </ItemGroup>
 </Project>

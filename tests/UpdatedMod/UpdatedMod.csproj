@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Recompile the same assembly identity with a different observable behavior. -->
+  <PropertyGroup>
+    <AssemblyName>SettingsMod</AssemblyName>
+    <DefineConstants>$(DefineConstants);UPDATED</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../SettingsMod/SettingsMod.cs" />
+    <ProjectReference Include="../../src/Vise/Vise.csproj" />
+  </ItemGroup>
+</Project>

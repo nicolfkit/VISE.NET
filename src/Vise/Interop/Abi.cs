@@ -63,6 +63,30 @@ public struct TargetImageInfoV1
     public StrView Build;
 }
 
+// Borrowed for one HUD callback. Check Size before accessing appended fields.
+[StructLayout(LayoutKind.Sequential)]
+public unsafe struct DrawApiV1
+{
+    public uint Size;
+    public void* Ctx;
+    public float ViewportWidth;
+    public float ViewportHeight;
+    public delegate* unmanaged[Cdecl]<void*, float, float, float, float, float, float, float, float, float, void> DrawRect;
+    public delegate* unmanaged[Cdecl]<void*, float, float, float, float, float, float, float, float, float, float, void> DrawRectOutline;
+    public delegate* unmanaged[Cdecl]<void*, float, float, float, float, float, float, float, float, float, void> DrawLine;
+    public delegate* unmanaged[Cdecl]<void*, float, float, StrView, float, float, float, float, float, int, void> DrawText;
+    public delegate* unmanaged[Cdecl]<void*, StrView, float, float*, float*, void> MeasureText;
+    public delegate* unmanaged[Cdecl]<void*, float, float, StrView, float, int, float, float, float, float, int, void> DrawTextPx;
+    public delegate* unmanaged[Cdecl]<void*, StrView, float, int, float*, float*, void> MeasureTextPx;
+    public delegate* unmanaged[Cdecl]<void*, float, float, float, float, float, float, float, float, float, float, float, float, int, void> DrawRectGradient;
+    public delegate* unmanaged[Cdecl]<void*, float, float, float, float, void> PushClipRect;
+    public delegate* unmanaged[Cdecl]<void*, void> PopClipRect;
+    public delegate* unmanaged[Cdecl]<void*, uint, uint, uint> CreateCanvas;
+    public delegate* unmanaged[Cdecl]<void*, uint, byte*, nuint, uint, int> UpdateCanvas;
+    public delegate* unmanaged[Cdecl]<void*, uint, float, float, float, float, float, float, float, float, int> DrawCanvas;
+    public delegate* unmanaged[Cdecl]<void*, uint, void> DestroyCanvas;
+}
+
 // third_party/vise/vise.h, ABI 1.10. Preserve every slot, including unused services.
 [StructLayout(LayoutKind.Sequential)]
 public unsafe struct HostApiV1
@@ -88,10 +112,10 @@ public unsafe struct HostApiV1
     public nint RegisterScript;
     public nint UnregisterScript;
     public nint ScriptWait;
-    public nint RegisterHud;
-    public nint UnregisterHud;
-    public nint RegisterKey;
-    public nint UnregisterKey;
+    public delegate* unmanaged[Cdecl]<void*, delegate* unmanaged[Cdecl]<void*, DrawApiV1*, void>, void*, Handle*, Status> RegisterHud;
+    public delegate* unmanaged[Cdecl]<void*, Handle, Status> UnregisterHud;
+    public delegate* unmanaged[Cdecl]<void*, delegate* unmanaged[Cdecl]<void*, uint, int, uint, void>, void*, Handle*, Status> RegisterKey;
+    public delegate* unmanaged[Cdecl]<void*, Handle, Status> UnregisterKey;
     public nint RegisterPauseEntry;
     public nint UnregisterPauseEntry;
     public nint SetPausePageActive;

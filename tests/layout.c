@@ -11,6 +11,7 @@ typedef vise_str_view_t StrView;
 typedef vise_handle_t Handle;
 typedef vise_native_ctx_v1 NativeCtxV1;
 typedef vise_target_image_info_v1 TargetImageInfoV1;
+typedef vise_draw_api_v1 DrawApiV1;
 typedef vise_host_api_v1 HostApiV1;
 typedef vise_dotnet_boot_v1 BootV1;
 typedef vise_dotnet_managed_v1 ManagedV1;
@@ -39,6 +40,26 @@ int main(void)
     FIELD(TargetImageInfoV1, base_address, BaseAddress);
     FIELD(TargetImageInfoV1, image_size, ImageSize);
     FIELD(TargetImageInfoV1, build, Build);
+
+    SIZE(DrawApiV1);
+    FIELD(DrawApiV1, size, Size);
+    FIELD(DrawApiV1, ctx, Ctx);
+    FIELD(DrawApiV1, viewport_width, ViewportWidth);
+    FIELD(DrawApiV1, viewport_height, ViewportHeight);
+    FIELD(DrawApiV1, draw_rect, DrawRect);
+    FIELD(DrawApiV1, draw_rect_outline, DrawRectOutline);
+    FIELD(DrawApiV1, draw_line, DrawLine);
+    FIELD(DrawApiV1, draw_text, DrawText);
+    FIELD(DrawApiV1, measure_text, MeasureText);
+    FIELD(DrawApiV1, draw_text_px, DrawTextPx);
+    FIELD(DrawApiV1, measure_text_px, MeasureTextPx);
+    FIELD(DrawApiV1, draw_rect_gradient, DrawRectGradient);
+    FIELD(DrawApiV1, push_clip_rect, PushClipRect);
+    FIELD(DrawApiV1, pop_clip_rect, PopClipRect);
+    FIELD(DrawApiV1, create_canvas, CreateCanvas);
+    FIELD(DrawApiV1, update_canvas, UpdateCanvas);
+    FIELD(DrawApiV1, draw_canvas, DrawCanvas);
+    FIELD(DrawApiV1, destroy_canvas, DestroyCanvas);
 
     SIZE(HostApiV1);
     FIELD(HostApiV1, size, Size);

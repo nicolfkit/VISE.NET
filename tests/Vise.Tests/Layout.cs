@@ -15,6 +15,7 @@ internal static class Layout
         CheckType<Handle>();
         CheckType<NativeCtxV1>();
         CheckType<TargetImageInfoV1>();
+        CheckType<DrawApiV1>();
         CheckType<HostApiV1>();
         CheckType<BootV1>();
         CheckType<ManagedV1>();

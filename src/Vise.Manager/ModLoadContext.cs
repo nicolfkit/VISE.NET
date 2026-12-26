@@ -1,12 +1,18 @@
 using System.Reflection;
 using System.Runtime.Loader;
 
-namespace Vise.Host;
+namespace Vise.Manager;
 
 internal sealed class ModLoadContext(string path)
     : AssemblyLoadContext(Path.GetFileNameWithoutExtension(path), isCollectible: true)
 {
     private readonly AssemblyDependencyResolver _resolver = new(path);
+
+    private Assembly LoadImage(string file)
+    {
+        using var image = new MemoryStream(File.ReadAllBytes(file), writable: false);
+        return LoadFromStream(image);
+    }
 
     protected override Assembly? Load(AssemblyName assemblyName)
     {
@@ -17,7 +23,7 @@ internal sealed class ModLoadContext(string path)
             return api;
 
         string? dependency = _resolver.ResolveAssemblyToPath(assemblyName);
-        return dependency == null ? null : LoadFromAssemblyPath(dependency);
+        return dependency == null ? null : LoadImage(dependency);
     }
 
     protected override nint LoadUnmanagedDll(string unmanagedDllName)
@@ -29,7 +35,7 @@ internal sealed class ModLoadContext(string path)
     internal ViseMod CreateMod()
     {
         Type[] types;
-        try { types = LoadFromAssemblyPath(path).GetTypes(); }
+        try { types = LoadImage(path).GetTypes(); }
         catch (ReflectionTypeLoadException ex)
         {
             var errors = ex.LoaderExceptions.OfType<Exception>().Select(e => e.Message).Distinct();

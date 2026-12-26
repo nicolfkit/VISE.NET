@@ -1,51 +1,61 @@
 # VISE.NET
 
-A .NET API for the [VISE](https://github.com/letilav0/VISE) modloader: write VISE mods in C#.
+**Write [VISE](https://github.com/letilav0/VISE) mods in C#.**
 
-VISE.NET is a separate project, hard-forked from [VISE](https://github.com/letilav0/VISE) by [letilav0](https://github.com/letilav0) and its contributors. VISE is the modloader and you still need it installed; this repository only holds the .NET layer on top of its public C ABI. VISE.NET is not an official part of VISE, so report .NET problems here. See [Credits and license](#credits-and-license).
+VISE.NET is a .NET 10 API for the VISE modloader. You write an ordinary class library, drop the DLL into a folder, and it runs inside the game. It is for offline single-player only.
 
-It runs .NET 10 mods in the Windows x64 VISE runner. Use it for offline single-player only. Mods run inside the game process with its permissions. Install only mods you trust.
+> [!IMPORTANT]
+> VISE.NET is an early version (0.1). The plugin has loaded in the game, but most of its testing is against a simulated VISE host. Expect the API to change.
+>
+> Mods run inside the game process with your user's permissions. Install only mods you trust.
+
+## What mods can do
+
+| Feature | API |
+| :-- | :-- |
+| Write to `vise.log` | `Context.Log` |
+| Run code every game tick | `OnTick` |
+| Spread work over ticks | `await` |
+| Send and receive VISE events | `Context.Subscribe`, `Context.Emit` |
+| Call game natives by hash or name | `Context.ResolveNativeName`, `Context.InvokeNative` |
+| Check what the host supports | `Context.HasCapability`, `Context.GetTargetImage` |
+
+Not available yet: HUD drawing, keyboard input, pause menu entries, function hooks, hot reload, typed native wrappers, and native Linux runners.
+
+## Requirements
+
+- Windows x64.
+- A runner with VISE already installed (ABI 1.10 or later in the 1.x series).
+- The .NET 10 x64 runtime. The installer includes it.
 
 ## Install
 
-Use a runner with VISE ABI 1.10 or later in the 1.x series. Install the .NET 10 x64 runtime or unpack the Windows x64 runtime into `dotnet/runtime/`. The bridge looks there first. Keep the runtime's `host/fxr/` and `shared/Microsoft.NETCore.App/` directories intact.
+There is no published release yet, so [build the installer](#build-from-source) first.
 
-Place the files relative to the runner folder, the parent of `plugins/`.
+1. Close the game.
+2. Run `VISE.NET-<version>-Setup.exe` and choose your runner folder, the one holding `plugins\` and `vise_core.dll`.
+3. Start the game and look in `vise.log` for `[HelloMod] Hello from .NET!`.
+
+To install by hand, extract `VISE.NET-<version>-windows-x64.zip` into the runner folder. To uninstall, use Windows' installed apps list, or delete `plugins\vise-dotnet.asi` and the `dotnet` folder.
 
 ```text
-plugins/
-  vise-dotnet.asi
-dotnet/
-  host/
-    Vise.Host.dll
-    Vise.Host.deps.json
-    Vise.Host.runtimeconfig.json
-    Vise.dll
-  mods/
-    HelloMod/
-      HelloMod.dll
-      HelloMod.deps.json
-  runtime/                      (optional)
+<runner folder>/
+  plugins/
+    vise-dotnet.asi          the plugin VISE loads
+  dotnet/
+    host/                    Vise.Host.dll, Vise.dll and their config
+    runtime/                 private .NET runtime (optional)
+    mods/
+      HelloMod/HelloMod.dll  one folder per mod
 ```
 
-Copy each project's full publish output into its own directory. Keep mod dependencies beside the mod. Every mod uses the same `Vise.dll` from the host. Restart the runner after installing or changing a mod. Look for `[HelloMod] Hello from .NET!` in the VISE log to confirm discovery.
+A runtime in `dotnet/runtime/` is used before one installed on the machine.
 
-### Build from this checkout
+## Write your first mod
 
-From the repository root in an x64 Visual Studio developer shell with MSVC, CMake, Ninja and the .NET 10 x64 SDK, run the following commands.
+You need the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0). Mods can be built on Windows or Linux.
 
-```powershell
-cmake -S native -B build/vise-dotnet -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
-cmake --build build/vise-dotnet
-dotnet publish src/Vise.Host -c Release -o build/host
-dotnet publish samples/HelloMod -c Release -o build/HelloMod
-```
-
-Copy `build/vise-dotnet/vise-dotnet.asi` into `plugins/`, `build/host/` into `dotnet/host/` and `build/HelloMod/` into `dotnet/mods/HelloMod/`. The two managed projects can also be published on Linux. To build the installer instead, run `bash tools/package.sh` from WSL (needs Inno Setup 6). See the [offline harness](tests/README.md) for verification without a game.
-
-## Write a mod
-
-Start from [HelloMod](samples/HelloMod/HelloMod.cs) or create a folder called `ClockMod`. Save this as `ClockMod.csproj` and adjust the reference path to your copy of the host API.
+Create a folder called `ClockMod` and save this as `ClockMod.csproj`. Point `HintPath` at the `Vise.dll` from your install's `dotnet/host/` folder.
 
 ```xml
 <Project Sdk="Microsoft.NET.Sdk">
@@ -59,7 +69,7 @@ Start from [HelloMod](samples/HelloMod/HelloMod.cs) or create a folder called `C
 </Project>
 ```
 
-Put exactly one concrete `ViseMod` subclass with a public parameterless constructor in the assembly. Save this example as `ClockMod.cs`.
+Save this as `ClockMod.cs`:
 
 ```csharp
 using System.Threading.Tasks;
@@ -90,30 +100,95 @@ public sealed class ClockMod : ViseMod
 }
 ```
 
-Run `dotnet publish -c Release -o out` in the project directory. Copy the contents of `out/` to `dotnet/mods/ClockMod/`. The directory and DLL base name must match. The attribute supplies display metadata. The host gives each mod a collectible assembly load context.
+Then build it:
 
-## Threading and lifetime
+```bash
+dotnet publish -c Release -o out
+```
 
-- Use `Context` starting in `OnLoad`. A load failure triggers best-effort `OnUnload`, so cleanup must handle partially initialized state. Three callback failures disable that mod's ticks and subscriptions.
-- Keep callbacks short. **Never block on `.Result`, `.Wait()` or `.GetAwaiter().GetResult()`**. A continuation waiting for the next tick cannot run while the callback blocks that tick.
-- Each mod has a synchronization context. It pumps queued continuations before `OnTick`. A normal `await` captures the context. `Task.Yield()` inside `OnTick` resumes at the next pump. Later ticks can start before earlier asynchronous work finishes. Guard against overlapping operations.
-- Never register a script fiber or call `script_wait` from .NET. The native bridge copies events arriving on a fiber and delivers them on a later tick. Direct events can overtake deferred ones.
-- Query capabilities, resolve names, read the target image and subscribe from that mod's callbacks or tick continuations. Background queries return `false`, `Status.Unavailable` or `null`. Only invoke game natives during script ticks, event callbacks or tick continuations. Check `Context.HasCapability("natives")` and inspect the returned status and slot count as in HelloMod.
-- Background workers can log and emit events while the mod is active. `Task.Run` and `ConfigureAwait(false)` can move work off the script thread. Observe task failures and catch worker exceptions. An unhandled exception on a thread or in a background `async void` callback can terminate the game.
-- **Complete `OnUnload` synchronously.** Cancel background work, stop timers and release external registrations. The host drops pending continuations and warns when code attempts to post after the pump closes. Avoid waiting on anything that needs another tick. A live worker can keep the assembly loaded.
+Copy the contents of `out/` to `dotnet/mods/ClockMod/` in your runner folder and restart the game. The folder name must match the DLL name.
+
+Each mod DLL holds exactly one `ViseMod` subclass with a public parameterless constructor. Keep a mod's own dependencies beside it. All mods share the host's `Vise.dll`. [HelloMod](samples/HelloMod/HelloMod.cs) shows how to call a game native.
+
+## Rules for mod authors
+
+- **Never block on a task.** `.Result`, `.Wait()` and `.GetAwaiter().GetResult()` can freeze the game, because the task may need the next tick to finish. Use `await`.
+- **Keep callbacks short.** They run on the game's script thread.
+- **Guard long async work.** The next tick can start before an earlier `await` has finished.
+- **Call natives only from ticks, event handlers or their continuations.** The same applies to subscribing and to host queries.
+- **Catch errors on background threads.** An unhandled exception there can end the game process.
+- **Finish `OnUnload` synchronously.** Stop timers and background work there. It can also run after a failed `OnLoad`.
+- **Never use VISE script fibers** (`register_script`, `script_wait`). .NET cannot run on them.
+
+A mod whose callbacks fail three times is disabled; the others keep running.
 
 ## Events
 
-`Context.Subscribe("clock.reset", handler)` returns an `IDisposable`. Dispose it to stop listening early. The host removes remaining subscriptions automatically. Subscribe once instead of adding a listener every tick. Each registration receives the actual name and a copied JSON string, empty for no payload. A subscription to `"*"` receives every event, including names with separate exact subscriptions.
+```csharp
+IDisposable listener = Context.Subscribe("clock.reset", (name, json) => Context.Log(name));
+Context.Emit("clock.reset", "{}");
+listener.Dispose();
+```
 
-`Context.Emit("clock.reset", "{}")` can run handlers synchronously inside a script callback. Pass `EventFlags.Deferred` to queue delivery. `EventFlags.ExcludeSelf` skips **all** mods hosted by vise-dotnet because VISE sees one plugin. Inspect the returned `Vise.Interop.Status` for failures.
+- Subscribe once, for example in `OnLoad`. Remaining listeners are removed when the mod unloads.
+- `"*"` receives every event.
+- `Emit` can run handlers immediately; pass `EventFlags.Deferred` to queue it instead.
+- `EventFlags.ExcludeSelf` skips every .NET mod, because VISE sees them as one plugin.
+- VISE has 64 event slots for all plugins. Mods listening for the same name share one.
 
-Listeners for the same name share a native registration. The bridge uses up to 31 exact registrations plus one wildcard for explicit wildcard listeners and additional names. This bounds managed use of the 64 slots shared by all VISE plugins. Registration can still fail if other plugins have filled the table.
+## How it works
+
+```text
+VISE  ->  vise-dotnet.asi (C++)  ->  Vise.Host.dll (loader)  ->  your mods
+                                                                    |
+              VISE C ABI  <-------------  Vise.dll (mod API)  <-----+
+```
+
+The native plugin starts the .NET runtime. The loader gives each mod its own assembly load context. See [ARCHITECTURE.md](ARCHITECTURE.md) for the design.
+
+## Build from source
+
+**Check the managed code on Linux** (needs GCC and the .NET 10 SDK):
+
+```bash
+bash tests/run.sh
+```
+
+**Build the plugin and libraries on Windows**, in an x64 Visual Studio 2022 developer shell with CMake, Ninja and the .NET 10 SDK:
+
+```powershell
+cmake -S native -B build/native -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build/native
+ctest --test-dir build/native
+dotnet publish src/Vise.Host -c Release -o build/host
+dotnet publish samples/HelloMod -c Release -o build/HelloMod
+```
+
+**Build the installer and zip** from WSL. This also needs Inno Setup 6, and writes to `dist/`:
+
+```bash
+bash tools/package.sh
+```
+
+| Folder | Contents |
+| :-- | :-- |
+| `src/` | `Vise` (mod API) and `Vise.Host` (loader) |
+| `native/` | The `vise-dotnet.asi` plugin and its tests |
+| `contract/` | The boundary between the two |
+| `samples/` | Example mods |
+| `tests/` | [Offline tests](tests/README.md) with a simulated VISE host |
+| `tools/` | Packaging and Windows build scripts |
+| `third_party/vise/` | VISE's ABI header |
+
+[AGENTS.md](AGENTS.md) and `.herdr/` set up the AI agents used to develop the project. You don't need them to build it.
 
 ## Credits and license
 
 MIT, see [LICENSE](LICENSE).
 
-- **[VISE](https://github.com/letilav0/VISE)**, the modloader this builds on, is Copyright (c) 2026 letilav0 and MIT licensed. Its history is kept in this repository, so its authors stay credited on their commits.
+VISE.NET is a hard fork of **[VISE](https://github.com/letilav0/VISE)** (*VI Script Extender*), Copyright (c) 2026 [letilav0](https://github.com/letilav0), MIT licensed. VISE is the modloader that makes this possible. The fork keeps its git history, so its authors stay credited on their commits.
+
+VISE.NET is a separate project and not an official part of VISE. Report problems with .NET mods here, not to VISE.
+
 - [`third_party/vise/vise.h`](third_party/vise/) is VISE's ABI header, unmodified, with its license.
 - Release packages bundle Microsoft's .NET runtime under its own license and notices, included beside the runtime files.

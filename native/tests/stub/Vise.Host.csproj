@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Test stand-in for the real Vise.Host; only the native boundary. -->
+  <PropertyGroup>
+    <AssemblyName>Vise.Host</AssemblyName>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+  </PropertyGroup>
+</Project>

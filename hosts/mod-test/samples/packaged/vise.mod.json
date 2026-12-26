@@ -1,6 +1,0 @@
-{
-  "schema": "vise.mod.v1",
-  "id": "packaged",
-  "version": "1.0.0",
-  "entry": "scripts/main.luau"
-}

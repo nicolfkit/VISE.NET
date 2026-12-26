@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cd "$(dirname "$0")"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+gcc -std=c11 -pedantic -Wall -Wextra -Werror -I../third_party/vise -I../contract layout.c -o "$tmp/layout"
+"$tmp/layout" > "$tmp/layout.txt"
+dotnet run --project Vise.Tests --configuration Release -- "$tmp/layout.txt"

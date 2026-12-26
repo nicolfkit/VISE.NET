@@ -1,3 +1,0 @@
-#pragma once
-
-constexpr auto sample_source = R"vise(@sample_source@)vise";

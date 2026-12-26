@@ -1,0 +1,72 @@
+name: VISE.NET offline tests
+
+on:
+  push:
+    paths:
+      - 'src/**'
+      - 'native/**'
+      - 'contract/**'
+      - 'tests/**'
+      - 'samples/**'
+      - 'third_party/**'
+      - 'Directory.Build.props'
+      - '.github/workflows/dotnet-ci.yml'
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'native/**'
+      - 'contract/**'
+      - 'tests/**'
+      - 'samples/**'
+      - 'third_party/**'
+      - 'Directory.Build.props'
+      - '.github/workflows/dotnet-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux-x64:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Check C ABI layout and run offline mod lifecycle
+        run: bash tests/run.sh
+
+  windows-x64:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+        env:
+          # host.private copies the installed runtime from Program Files.
+          DOTNET_INSTALL_DIR: 'C:\Program Files\dotnet'
+      - name: Publish Vise.Host
+        run: dotnet publish src/Vise.Host/Vise.Host.csproj -c Release -o build/real-host
+      - name: Publish HelloMod
+        run: dotnet publish samples/HelloMod/HelloMod.csproj -c Release -o build/real-mod
+      - name: Configure native tests with MSVC x64
+        # Use CMake's default Visual Studio generator for the installed MSVC version.
+        run: >-
+          cmake -S native -B build/native -A x64 -DBUILD_TESTING=ON
+          "-DVISE_DOTNET_REAL_HOST_DIR:PATH=$env:GITHUB_WORKSPACE/build/real-host"
+          "-DVISE_DOTNET_REAL_MOD_DIR:PATH=$env:GITHUB_WORKSPACE/build/real-mod"
+      - name: Build native plugin and test host
+        run: cmake --build build/native --config Release --parallel
+      # Require the optional real test even when the stub tests are present.
+      - name: Test Vise.Host with HelloMod
+        run: ctest --test-dir build/native -C Release -R '^host\.real$' --no-tests=error --output-on-failure
+      - name: Run remaining native tests
+        run: ctest --test-dir build/native -C Release -E '^host\.real$' --no-tests=error --output-on-failure

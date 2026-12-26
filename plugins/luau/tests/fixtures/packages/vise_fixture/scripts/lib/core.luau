@@ -1,1 +1,0 @@
-return { marker = "fixture-core" }

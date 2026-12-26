@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Vise.Host/Vise.Host.csproj" />
+    <!-- Build the mods without letting the test runner resolve them in its own load context. -->
+    <ProjectReference Include="../FixtureMod/FixtureMod.csproj;../ThrowingMod/ThrowingMod.csproj"
+                      ReferenceOutputAssembly="false" OutputItemType="Fixture" />
+  </ItemGroup>
+  <Target Name="StageFixtures" AfterTargets="Build">
+    <Copy SourceFiles="@(Fixture)" DestinationFiles="@(Fixture->'$(TargetDir)mods/%(Filename)/%(Filename)%(Extension)')" />
+  </Target>
+</Project>

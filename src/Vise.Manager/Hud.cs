@@ -22,14 +22,25 @@ internal readonly unsafe ref struct Hud(DrawApiV1* draw, float scale, float left
     private static readonly uint PixelsSize = (uint)Marshal.OffsetOf<DrawApiV1>(nameof(DrawApiV1.DrawRectGradient));
     private bool Pixels => draw->Size >= PixelsSize && draw->DrawTextPx != null;
 
-    internal static void Draw(DrawApiV1* draw, View view)
+    internal static void Draw(DrawApiV1* draw, View? view, HudCommand[][] frames, Canvases canvases)
     {
-        if (draw == null || draw->Size < BaseSize || draw->DrawRect == null ||
+        bool canDrawImages = canvases.Begin(draw, frames);
+        if ((view == null && frames.Length == 0) || draw == null || draw->Size < BaseSize || draw->DrawRect == null ||
             (draw->DrawText == null && (draw->Size < PixelsSize || draw->DrawTextPx == null)))
             return;
 
         float w = draw->ViewportWidth, h = draw->ViewportHeight;
         if (!float.IsFinite(w) || !float.IsFinite(h) || w <= 0 || h <= 0)
+            return;
+        if (frames.Length != 0)
+        {
+            float fit = Math.Min(w / 1920, h / 1080);
+            var canvas = new Hud(draw, fit, (w - 1920 * fit) / 2, (h - 1080 * fit) / 2);
+            foreach (var frame in frames)
+                foreach (var command in frame)
+                    canvas.Render(command, canDrawImages ? canvases : null);
+        }
+        if (view == null)
             return;
         float height = 246 + view.Rows.Length * RowHeight;
         for (int i = 0; i < view.Rows.Length; ++i)
@@ -37,6 +48,28 @@ internal readonly unsafe ref struct Hud(DrawApiV1* draw, float scale, float left
                 height += GroupHeight;
         float scale = Math.Min(w / 1120, h / Math.Max(1080, height + 64));
         new Hud(draw, scale, w * .06f, (h - height * scale) / 2).PanelView(view, height);
+    }
+
+    private void Render(in HudCommand command, Canvases? canvases)
+    {
+        var (kind, x, y, w, h, color, end, size, text, weight, align, image) = command;
+        if (!float.IsFinite(x + y + w + h + size))
+            return;
+        switch (kind)
+        {
+            case Primitive.Rect: Rect(x, y, w, h, color, size); break;
+            case Primitive.Gradient: Gradient(x, y, w, h, color, end); break;
+            case Primitive.Text when size > 0 && w > 0:
+                Text(x, y, text!, color, size, (int)weight, (int)align, w);
+                break;
+            case Primitive.Canvas when w > 0 && h > 0 && image != null:
+                canvases?.Draw(draw, image, left + x * scale, top + y * scale, w * scale, h * scale, color);
+                break;
+            case Primitive.Line when draw->DrawLine != null:
+                draw->DrawLine(draw->Ctx, left + x * scale, top + y * scale, left + w * scale, top + h * scale,
+                    color.R / 255f, color.G / 255f, color.B / 255f, color.A / 255f, size * scale);
+                break;
+        }
     }
 
     private static bool StartsGroup(View view, int i) =>

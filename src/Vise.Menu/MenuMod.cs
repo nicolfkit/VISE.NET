@@ -1,0 +1,98 @@
+using Vise;
+using ViseMenu.Framework;
+
+namespace ViseMenu;
+
+[ViseModInfo("VISE Menu", "0.2.0", "letilav0 / VISE.NET contributors")]
+public sealed class MenuMod : ViseMod
+{
+    private Preferences? _preferences;
+    public override Preferences Settings => _preferences ??= new Preferences(KeroseneInstalled());
+    private Menu? _menu;
+    private bool _openRequested;
+    private string Marker => Path.Combine(Context.ConfigDirectory, "config.applying");
+    private bool _guard;
+    private double _elapsed;
+
+    // Choose defaults before the manager applies any explicit hotkey override.
+    private bool KeroseneInstalled()
+    {
+        var sibling = Path.GetFullPath(Path.Combine(Context.ConfigDirectory, "..", "..", "..", "plugins", "Kerosene.asi"));
+        try { return File.Exists(sibling) && new FileInfo(sibling).LinkTarget == null; }
+        catch (IOException) { return false; }
+        catch (UnauthorizedAccessException) { return false; }
+    }
+
+    public override void OnLoad()
+    {
+        if (!Context.HasCapability("natives") || Context.GetTargetImage()?.Build != GameMemory.SupportedBuild)
+        {
+            Context.Log("VISE Menu needs natives and target build 1.0.2.1. Gameplay features remain inactive.", LogLevel.Warn);
+            return;
+        }
+        GuardSavedToggles();
+        _menu = new(Context, Settings);
+        _menu.RegisterAreas();
+        if (Context.HasCapability("events"))
+            Context.Subscribe("vise.menu.open", (_, _) => _openRequested = true);
+    }
+
+    private void GuardSavedToggles()
+    {
+        if (!Settings.PersistToggles)
+            Settings.ClearSavedToggles();
+        try
+        {
+            if (File.Exists(Marker))
+            {
+                Settings.ClearSavedToggles();
+                File.Delete(Marker);
+                Context.Log("Previous settings application was interrupted. Saved gameplay toggles disabled.", LogLevel.Warn);
+            }
+            if (Settings.AnySavedToggle)
+            {
+                Directory.CreateDirectory(Context.ConfigDirectory);
+                File.WriteAllText(Marker, "Applying saved gameplay toggles");
+                _guard = true;
+            }
+        }
+        catch (Exception ex)
+        {
+            Settings.ClearSavedToggles();
+            Context.Log($"Cannot guard saved toggles. Starting with them off. {ex.Message}", LogLevel.Warn);
+        }
+    }
+
+    private void ClearGuard()
+    {
+        if (!_guard)
+            return;
+        _guard = false;
+        try { File.Delete(Marker); }
+        catch (Exception ex) { Context.Log($"Could not clear config.applying. {ex.Message}", LogLevel.Warn); }
+    }
+
+    public override void OnKeyPressed(KeyBind key, bool repeat) => _menu?.Key(key, repeat);
+
+    public override void OnTick(double dtSeconds)
+    {
+        if (_menu == null)
+            return;
+        if (_openRequested)
+        {
+            _openRequested = false;
+            _menu.Show();
+        }
+        double dt = double.IsFinite(dtSeconds) ? Math.Max(0, dtSeconds) : 0;
+        _menu.Tick(dt);
+        _elapsed += dt;
+        if (_elapsed >= 60)
+            ClearGuard();
+    }
+
+    public override void OnUnload()
+    {
+        _menu?.Restore();
+        ClearGuard();
+    }
+}

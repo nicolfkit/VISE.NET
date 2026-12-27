@@ -18,6 +18,8 @@ internal static unsafe partial class Program
             ExpectLog("intentional unload failure");
             Console.WriteLine("PASS shutdown and registration cleanup");
             CheckManager(args[1]);
+            CheckModApi();
+            CheckViseMenu();
             return 0;
         }
         catch (Exception ex)
@@ -88,11 +90,16 @@ internal static unsafe partial class Program
         }
 
         public void Run(Action test, bool nullSlots = false, bool capabilities = true,
-            NativeSupport natives = NativeSupport.Unavailable)
+            NativeSupport natives = NativeSupport.Unavailable, bool gameNatives = false,
+            string build = "1.0.2.1", bool canvasSlots = true)
         {
             MockHost.Logs.Clear();
+            MockHost.ResetSession();
             MockHost.MenuCapabilities = capabilities;
             MockHost.Natives = natives;
+            MockHost.GameNatives = gameNatives;
+            MockHost.Build = build;
+            MockHost.CanvasSlots = canvasSlots;
             MockHost.DisabledControls.Clear();
             // Keep the host table alive until shutdown. Only the boot strings are borrowed during init.
             HostApiV1 api = MockHost.CreateApi();

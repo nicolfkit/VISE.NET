@@ -34,3 +34,13 @@ If any is missing (`herdr agent list`), run `bash .herdr/up.sh`.
   Never approve a dialog that would widen a worker's permissions.
 - Don't prompt an agent that is still `working`.
 - Commit or push only when the user asks.
+
+## Usage limits
+The user allows claude, codex, agy and grok. When a worker hits a usage limit,
+start a replacement in a new pane (`<role>-<cli>`), hand it the unfinished task,
+and switch back when the limit resets. Keep reviews cross-model.
+- agy: `--model gemini-4-neon-high --mode auto --sandbox` (`agy usage` shows quota;
+  it also has a separate Claude quota). Confirm its folder-trust prompt for this repo.
+- grok: `--model grok-4.7 --permission-mode auto --sandbox workspace`
+  (run `grok --trust -p ok` once per folder first).
+Never use the skip-all-permissions flags.

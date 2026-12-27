@@ -1,0 +1,5 @@
+# Which upstream VISE this tree has been checked against. Read by tools/check-upstream.sh.
+# checked: newest upstream release reviewed for compatibility.
+checked=v1.1.0
+# ported: upstream commit that vise.h and the VISE Menu port were taken from.
+ported=2b9fe256

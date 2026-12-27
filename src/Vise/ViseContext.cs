@@ -21,9 +21,11 @@ public sealed unsafe partial class ViseContext
     private bool _disabled;
     private bool _closed;
 
-    internal ViseContext(HostApiV1* host, string name)
+    internal ViseContext(HostApiV1* host, string name, string configDirectory, IModInput input)
     {
         _host = host;
+        ConfigDirectory = configDirectory;
+        _input = input;
         _name = name;
         _ticks = new TickContext(Fault, WarnClosed);
     }
@@ -109,7 +111,7 @@ public sealed unsafe partial class ViseContext
     public Status InvokeNative(ulong hash, ReadOnlySpan<ulong> args, Span<ulong> returns, out int returnCount)
     {
         returnCount = 0;
-        if (s_scriptContext != this || _disabled || !QueryCapability("natives"u8) || _host->InvokeNative == null)
+        if (!CanInvokeNatives || !QueryCapability("natives"u8) || _host->InvokeNative == null)
             return Status.Unavailable;
         if (hash == 0 || args.Length > NativeCtxV1.MaxArgs || returns.Length < NativeCtxV1.MaxReturns)
             return Status.InvalidArg;
@@ -173,6 +175,10 @@ public sealed unsafe partial class ViseContext
         catch (Exception ex) { Fault(ex); }
     }
 
+    /// <summary>True in script callbacks, including cleanup during tick-driven disable or reload.</summary>
+    public bool CanInvokeNatives => s_scriptContext == this && !_closed && (!_disabled || _restoring);
+    private bool _restoring;
+    internal void BeginFrame() => Frame = [];
     internal bool Disabled => _disabled;
 
     internal void RunCallback(Action callback)
@@ -211,6 +217,9 @@ public sealed unsafe partial class ViseContext
     {
         lock (_lifetime)
         {
+            _input?.Release(this);
+            _input = null;
+            Frame = [];
             _keys.Clear();
             foreach (var subscription in _subscriptions.ToArray())
                 subscription.Dispose();
@@ -241,17 +250,19 @@ public sealed unsafe partial class ViseContext
         }
     }
 
-    internal void Close(ViseMod? mod)
+    internal void Close(ViseMod? mod, bool onTick)
     {
         StopCallbacks();
         try
         {
-            using var scope = new CallbackScope(this, script: false);
+            _restoring = onTick && !_closed;
+            using var scope = new CallbackScope(this, script: _restoring);
             mod?.OnUnload();
         }
         catch (Exception ex) { Report(_host, $"[{_name}] unloading failed", ex); }
         finally
         {
+            _restoring = false;
             RemoveRegistrations();
             lock (_lifetime)
                 _closed = true;

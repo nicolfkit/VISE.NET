@@ -99,7 +99,7 @@ internal sealed class Menu(Catalog catalog)
                 _text = _text[..(char.IsSurrogatePair(_text, Math.Max(0, _text.Length - 2)) ? ^2 : ^1)];
             else
             {
-                char c = Keys.Translate(key);
+                char c = key.ToCharacter();
                 if (c != 0)
                     _text += c;
             }

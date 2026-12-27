@@ -48,6 +48,7 @@ vise_strict(vise-dotnet)
 target_link_options(vise-dotnet PRIVATE /IGNORE:4099)
 
 include(CTest)
+add_subdirectory(menu_helper)
 if(BUILD_TESTING)
     add_subdirectory(tests)
 endif()

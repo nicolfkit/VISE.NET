@@ -24,25 +24,7 @@ internal static unsafe class GameControls
         "INPUT_GAME_MENU_UP", "INPUT_GAME_MENU_DOWN", "INPUT_GAME_MENU_LEFT", "INPUT_GAME_MENU_RIGHT",
         "INPUT_GAME_MENU_ACCEPT", "INPUT_GAME_MENU_CANCEL", "INPUT_GAME_MENU_OPTION",
         "INPUT_GAME_MENU_TAB_LEFT", "INPUT_GAME_MENU_TAB_RIGHT",
-    }, Hash);
-
-    private static uint Hash(string name)
-    {
-        unchecked
-        {
-            uint h = 0;
-            foreach (char ch in name)
-            {
-                h += (uint)(ch is >= 'A' and <= 'Z' ? ch + 32 : ch);
-                h += h << 10;
-                h ^= h >> 6;
-            }
-            h += h << 3;
-            h ^= h >> 11;
-            h += h << 15;
-            return h;
-        }
-    }
+    }, ViseContext.Joaat);
 
     // Only the script tick can invoke natives. Disabling a control lasts one frame.
     internal static void Disable(HostApiV1* host)

@@ -26,23 +26,4 @@ internal static class Keys
         if ((key.Modifiers & KeyModifiers.Ctrl) != 0) text = "Ctrl+" + text;
         return text;
     }
-
-    // The host supplies virtual keys, not text events. Use the same US layout as vise-console.
-    internal static char Translate(KeyBind key)
-    {
-        if ((key.Modifiers & (KeyModifiers.Alt | KeyModifiers.Ctrl)) != 0)
-            return '\0';
-        bool shift = key.Modifiers == KeyModifiers.Shift;
-        int vk = key.VirtualKey;
-        return vk switch
-        {
-            >= 'A' and <= 'Z' => (char)(shift ? vk : vk + 32),
-            >= '0' and <= '9' => shift ? ")!@#$%^&*("[vk - '0'] : (char)vk,
-            >= 96 and <= 105 => (char)('0' + vk - 96),
-            32 => ' ',
-            >= 186 and <= 192 => (shift ? ":+<_>?~" : ";=,-./`")[vk - 186],
-            >= 219 and <= 222 => (shift ? "{|}\"" : "[\\]'")[vk - 219],
-            _ => '\0'
-        };
-    }
 }

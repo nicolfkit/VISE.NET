@@ -14,21 +14,24 @@ VISE.NET is a .NET 10 API for the VISE modloader. You write an ordinary class li
 | Feature | API |
 | :-- | :-- |
 | Edit settings in game | `Settings`, `[Setting]`, `[SettingAction]`, `OnSettingsChanged` |
-| Handle shortcuts | `Context.OnKeyPressed` |
+| Handle shortcuts and held keys | `Context.OnKeyPressed`, `OnKeyPressed`, `Context.IsKeyDown` |
+| Draw a HUD or open a menu | `HudFrame`, `Context.SubmitHud`, `Context.TryCaptureInput` |
 | Write to `vise.log` | `Context.Log` |
 | Run code every game tick | `OnTick` |
 | Spread work over ticks | `await` |
 | Send and receive VISE events | `Context.Subscribe`, `Context.Emit` |
-| Call game natives by hash or name | `Context.ResolveNativeName`, `Context.InvokeNative` |
+| Call game natives by hash or name | `Context.ResolveNativeName`, `Context.Call`, `Context.InvokeNative` |
 | Check what the host supports | `Context.HasCapability`, `Context.GetTargetImage` |
 
-Custom mod HUD drawing, pause menu entries, function hooks, typed native wrappers, and native Linux runners are outside the current API.
+Pause menu entries, function hooks and native Linux runners are outside the current API.
 
 ## Requirements
 
 - Windows x64.
 - A runner with VISE already installed (ABI 1.10 or later in the 1.x series).
 - The .NET 10 x64 runtime. The installer includes it.
+
+VISE.NET has been checked against VISE 1.1.0, whose `vise.h` is identical to the one vendored here. A daily GitHub workflow compares the newest VISE release with `third_party/vise/` and opens an issue when there is something to review. Run `bash tools/check-upstream.sh` to check by hand. The check covers the plugin interface, not new VISE Menu features, which have to be ported separately.
 
 ## Install
 
@@ -161,6 +164,54 @@ dotnet publish -c Release -o out
 Copy the contents of `out/` to `dotnet/mods/ClockMod/` in your runner folder. The folder name must match the DLL name. With auto-reload enabled the manager picks up the mod while you play. If you switched it off, select **Manager** then **Rescan**, or restart the game.
 
 Each mod DLL holds exactly one `ViseMod` subclass with a public parameterless constructor. Keep a mod's own dependencies beside it. All mods share the host's `Vise.dll`. [HelloMod](samples/HelloMod/HelloMod.cs) shows how to call a game native.
+
+## HUD and keyboard input
+
+Build a new frame each tick. Coordinates use a 1920 × 1080 surface centered and scaled to fit the viewport.
+
+```csharp
+public override void OnTick(double dtSeconds)
+{
+    var frame = new HudFrame();
+    frame.Rect(48, 48, 250, 48, new SettingColor(10, 20, 32, 230), 6);
+    frame.Text(64, 60, Context.IsKeyDown('K') ? "K held" : "Ready", 20,
+        new SettingColor(240, 248, 255), TextWeight.Semibold);
+    Context.SubmitHud(frame);
+}
+```
+
+`Gradient` and `Line` are also available. The last submission replaces the current tick's snapshot. Skip submission next tick to clear it. Rendering requires `overlay_draw`. Window and render callbacks never run mod code.
+
+For images, create a `HudCanvas(width, height, rgba, strideBytes)` once and call `frame.Canvas(canvas, x, y, width, height)` each visible tick. Pixels are RGBA8, up to 1024 × 1024. The optional stride defaults to tightly packed rows. `canvas.Update(rgba)` copies new pixels. Existing draw commands retain their snapshot. Dispose the canvas when finished. The renderer creates, uploads and draws with the ABI 1.10 canvas slots. It frees unused ids on the next compatible HUD callback. Hosts missing the slots skip images.
+
+Override `OnKeyPressed(KeyBind key, bool repeat)` for raw presses on the tick thread. `key.ToCharacter()` uses the US layout and returns `'\0'` for non-text keys. `Context.IsKeyDown(vk)` reads the last held state sampled at tick start. Both respect input capture.
+
+Call `Context.TryCaptureInput(new KeyBind(0x73))` on a tick to request exclusive keyboard input for an F4 menu. Show it only on success, check `Context.HasInputCapture` each tick and call `Context.ReleaseInput()` when closing. Capture requires keyboard and HUD support. The manager shortcut takes priority. The host requests window capture where available and suppresses game controls once per captured tick with native support. Unloading releases capture.
+
+## Typed natives
+
+Check the target build and native signature before calling. `Context.Call(hash, ...)` accepts `int`, `uint`, `ulong`, `float`, `bool`, UTF-8 strings, two-cell `NativeHandle` values and `System.Numerics.Vector3`. Use `ViseContext.Joaat(name)` for case-insensitive game keys. A native's 64-bit identifier comes from its definition or `Context.ResolveNativeName`.
+
+```csharp
+// GET_GROUND_Z_AND_NORMAL on build 1.0.2.1, from a tick callback
+if (Context.GetTargetImage()?.Build == "1.0.2.1")
+{
+    var height = new NativeOut<float>();
+    var normal = new NativeOut<System.Numerics.Vector3>();
+    var probe = new System.Numerics.Vector3(100, 100, 1000);
+    var result = Context.Call(0x9CE61954D5D63565UL, probe, height, normal);
+    if (result.Ok && result.Bool)
+        Context.Log($"Ground {height.Value}, normal {normal.Value}");
+}
+```
+
+Check `Status` and `Count` before reading `Int32`, `UInt32`, `Bool`, `Float`, `Handle` or `Vector`. Strings and aligned `NativeOut<T>` pointers live only through the synchronous call. Outputs must be unmanaged and fit in 16 bytes. Use `new NativeOut<int>(initialValue)` for an in/out integer. Read outputs only after a successful call. Use `InvokeNative` for raw cells. During tick-driven disable or reload, `OnUnload` can restore game state when `Context.CanInvokeNatives` is true. Shutdown and failed initialization cannot call natives.
+
+## VISE Menu for .NET
+
+Build the [menu mod](src/Vise.Menu/README.md) with `dotnet publish src/Vise.Menu -c Release -o out/ViseMenu`. Copy the contents to `dotnet/mods/ViseMenu/`. It requires target build 1.0.2.1 and natives. Use **Insert** or **F4**, arrow keys or numpad, **Enter**, **Backspace**, and **/** to search the current page. **F6** teleports to the map waypoint. With Kerosene installed the defaults are Insert alone and waypoint teleport off.
+
+This first area covers Wanted Level and Criminal Record & Heat. Settings include five themes, layout, keys and persistence. The manager saves preferences to `dotnet/config/ViseMenu.json`. Additional per-mod files go under `Context.ConfigDirectory`, here `dotnet/config/ViseMenu/`. A leftover `config.applying` from an interrupted startup disables saved gameplay toggles. See [parity](src/Vise.Menu/PARITY.md) and [credits](src/Vise.Menu/NOTICES.md).
 
 ## Rules for mod authors
 

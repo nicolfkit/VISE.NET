@@ -33,6 +33,12 @@ The expected IDs come from `disableGameControlsWhileOpen` in
 arguments, thread and timing. Actual game input suppression and the Windows
 capture export require separate integration checks.
 
+HudMod and NativeMod cover the public HUD, canvas, held-key, capture, typed
+native and joaat APIs. ViseMenu is loaded as a real mod: F4 opens it, every
+registered page is resolved, and a tick-driven disable restores wanted state.
+Native fakes keep only counts and a 64-call watch list. `tests/run.sh` sets
+`DOTNET_GCHeapHardLimit=0x80000000`.
+
 ## Menu captures
 
 Each run writes ordered JSON arrays to `build/ui/` at 1920×1080. The main views
@@ -50,5 +56,13 @@ glyph widths, so these captures are for inspecting layout and draw order.
 - `line` ends at `(x + w, y + h)`. Lines and outlines use `thickness`.
 - `text` uses `x,y` as its alignment anchor.
 - `pushClip` and `popClip` delimit clipped drawing.
+- `canvas` draws an uploaded RGBA8 image. Extra fields are `canvasId`,
+  `canvasWidth`, `canvasHeight` and `pixelHash`.
+
+`tests/upstream.sh` builds throwaway git repositories and checks
+`tools/check-upstream.sh` for exit codes 0, 10 and 20, a missing header, and an
+unreachable remote. `tests/run.sh` runs that script unless
+`VISE_UPSTREAM_NESTED=1`, which the compatibility check sets when it re-runs the
+suite against a copied tree.
 
 A failing check prints the current session's host logs and returns a nonzero exit code.

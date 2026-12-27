@@ -1,0 +1,12 @@
+[
+[0,"default","Default (Clear)","Clears any active facial mood override via _CLEAR_PLAYER_FACIAL_MOOD."],
+[1708332768,"mood_special_a","Special Mood A","Binary-verified 1.0.2.1 special facial mood hash (0x65D316E0)."],
+[188835728,"mood_special_b","Special Mood B","Binary-verified 1.0.2.1 special facial mood hash (0x0B416790)."],
+[3178796889,"mood_normal_1","Normal","Neutral facial expression (joaat32('mood_normal_1'))."],
+[2497296277,"mood_happy_1","Happy","Smiling / upbeat expression (joaat32('mood_happy_1'))."],
+[397888765,"mood_angry_1","Angry","Angry scowl expression (joaat32('mood_angry_1'))."],
+[2202839393,"mood_aiming_1","Focused / Aiming","Focused combat expression (joaat32('mood_aiming_1'))."],
+[2704854078,"mood_injured_1","Injured","Wincing / injured expression (joaat32('mood_injured_1'))."],
+[4122245042,"mood_stressed_1","Stressed","Tense / stressed expression (joaat32('mood_stressed_1'))."],
+[3140738181,"mood_drunk_1","Drunk","Relaxed / drunk expression (joaat32('mood_drunk_1'))."]
+]

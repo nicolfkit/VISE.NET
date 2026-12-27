@@ -1,0 +1,8 @@
+[
+[13205430757722055503,"player_jason","Jason (player_jason)","Protagonist","Binary-verified 1.0.2.1 Jason protagonist model (MM3-64 0xB7431D4F0C0A634F)."],
+[12013651993542265177,"player_lucia","Lucia (player_lucia)","Protagonist","Binary-verified 1.0.2.1 Lucia protagonist model (MM3-64 0xA6B910D64A400959)."],
+[7715711471892928598,"protagonist_model_a","Protagonist Archetype A","Protagonist","Binary-verified 1.0.2.1 hardcoded protagonist ped model (predicate 0x00051B90)."],
+[18154532246051469149,"protagonist_model_b","Protagonist Archetype B","Protagonist","Binary-verified 1.0.2.1 hardcoded protagonist ped model (predicate 0x00051B90)."],
+[16241275391262222132,"a_c_alligator_01","Leonida Alligator","Wildlife","Binary-verified 1.0.2.1 wildlife ped archetype (PSO init 0x05B1D3E0)."],
+[15415970084072732655,"a_c_sharktiger","Tiger Shark","Wildlife","Binary-verified 1.0.2.1 wildlife ped archetype (PSO init 0x059C54EC)."]
+]

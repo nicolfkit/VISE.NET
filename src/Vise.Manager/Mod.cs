@@ -6,7 +6,7 @@ using Vise.Interop;
 
 namespace Vise.Manager;
 
-internal sealed unsafe class Mod(string path, ConfigFile config, Action<string> warn)
+internal sealed unsafe class Mod(string path, ConfigFile config, Action<string> warn, string dataDirectory, IModInput input)
 {
     internal string Folder { get; } = Path.GetFileNameWithoutExtension(path);
     internal string Name => _info?.Name ?? Folder;
@@ -64,7 +64,7 @@ internal sealed unsafe class Mod(string path, ConfigFile config, Action<string> 
             _loader = new(path);
             _instance = _loader.CreateMod();
             _info = _instance.GetType().GetCustomAttribute<ViseModInfoAttribute>();
-            _context = new(host, Name);
+            _context = new(host, Name, dataDirectory, input);
             _context.Load(_instance, Configure);
         }
         catch (Exception ex)
@@ -72,7 +72,7 @@ internal sealed unsafe class Mod(string path, ConfigFile config, Action<string> 
             ViseContext.Report(host, $"Failed to load {path}", ex);
             try { Error = ex.GetBaseException().Message; }
             catch { Error = "Load failed. See vise.log."; }
-            Release(host);
+            Release(host, onTick: false);
         }
     }
 
@@ -108,18 +108,18 @@ internal sealed unsafe class Mod(string path, ConfigFile config, Action<string> 
                 Settings.Add(new(target, method, info));
     }
 
-    internal void Unload(HostApiV1* host)
+    internal void Unload(HostApiV1* host, bool onTick = true)
     {
         Error = null;
-        Release(host);
+        Release(host, onTick);
     }
 
-    private void Release(HostApiV1* host)
+    private void Release(HostApiV1* host, bool onTick)
     {
         if (_savePending)
             SaveSettings();
         _quietAfter = 0;
-        try { _context?.Close(_instance); }
+        try { _context?.Close(_instance, onTick); }
         catch (Exception ex) { ViseContext.Report(host, "Mod cleanup failed", ex); }
         _context = null;
         _instance = null;
@@ -130,7 +130,13 @@ internal sealed unsafe class Mod(string path, ConfigFile config, Action<string> 
     }
 
     internal void Detach() => _context?.Detach();
-    internal void Press(KeyBind key) => _context?.Press(key);
+    internal ViseContext? Context => _context;
+    internal void Press(KeyBind key, bool repeat)
+    {
+        _context?.RunCallback(() => _instance!.OnKeyPressed(key, repeat));
+        if (!repeat)
+            _context?.Press(key);
+    }
 
     internal void Tick(HostApiV1* host, double dt)
     {
@@ -142,7 +148,7 @@ internal sealed unsafe class Mod(string path, ConfigFile config, Action<string> 
         if (_context.Disabled)
         {
             Error = "Disabled after three callback failures. See vise.log.";
-            Release(host);
+            Release(host, onTick: true);
         }
     }
 

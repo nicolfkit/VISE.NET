@@ -1,0 +1,57 @@
+name: Upstream VISE compatibility
+
+on:
+  schedule:
+    - cron: '0 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - name: Compare the pinned VISE release and header
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set +e
+          bash tools/check-upstream.sh > "$RUNNER_TEMP/upstream-report.md"
+          code=$?
+          set -e
+          cat "$RUNNER_TEMP/upstream-report.md"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+
+          if [ "$code" -eq 10 ] || [ "$code" -eq 20 ]; then
+            tag="$(sed -n 's/^- Latest release: `\([^`]*\)`.*/\1/p' "$RUNNER_TEMP/upstream-report.md" | head -1)"
+            if [ -z "$tag" ]; then
+              echo "Could not read the latest release tag from the report." >&2
+              exit 1
+            fi
+            title="Upstream VISE ${tag}: compatibility check"
+            if ! existing="$(gh issue list --state all --limit 200 --json title --jq '.[].title')"; then
+              echo "Could not list GitHub issues." >&2
+              exit 1
+            fi
+            if printf '%s\n' "$existing" | grep -Fxq "$title"; then
+              echo "Issue already exists for $tag"
+            elif ! gh issue create --title "$title" --body-file "$RUNNER_TEMP/upstream-report.md"; then
+              echo "Could not create a GitHub issue for $tag." >&2
+              exit 1
+            fi
+          fi
+
+          if [ "$code" -eq 0 ] || [ "$code" -eq 10 ]; then
+            exit 0
+          fi
+          exit 1

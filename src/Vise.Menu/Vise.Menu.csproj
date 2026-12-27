@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <AssemblyName>ViseMenu</AssemblyName>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+    <!-- The game-call helper, built by CMake (native/menu_helper). Override with -p:ViseMenuNativeDll=. -->
+    <ViseMenuNativeDll Condition="'$(ViseMenuNativeDll)' == ''">$(MSBuildThisFileDirectory)../../build/win/menu_helper/vise-menu-native.dll</ViseMenuNativeDll>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Vise/Vise.csproj" Private="false" />
+    <EmbeddedResource Include="Data/*.json" LogicalName="ViseMenu.Data.%(Filename)%(Extension)" />
+    <None Update="NOTICES.md" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(ViseMenuNativeDll)" Condition="Exists('$(ViseMenuNativeDll)')"
+          Link="vise-menu-native.dll" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+  </ItemGroup>
+</Project>

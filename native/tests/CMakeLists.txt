@@ -37,3 +37,14 @@ if(VISE_DOTNET_REAL_HOST_DIR AND VISE_DOTNET_REAL_MOD_DIR)
                 "${CMAKE_CURRENT_BINARY_DIR}/run" menu "${VISE_DOTNET_REAL_MOD_DIR}"
                 "$<TARGET_FILE:fake_core>")
 endif()
+
+# The packaged menu, from the release zip (tools/package.sh).
+set(VISE_DOTNET_PACKAGE "" CACHE FILEPATH "VISE.NET-<version>-windows-x64.zip for host.vise-menu")
+if(VISE_DOTNET_PACKAGE)
+    add_test(NAME host.vise-menu
+        COMMAND "${CMAKE_COMMAND}" "-DPACKAGE=${VISE_DOTNET_PACKAGE}" "-DHOST_TEST=$<TARGET_FILE:host_test>"
+                "-DFAKE_CORE=$<TARGET_FILE:fake_core>" "-DWORK=${CMAKE_CURRENT_BINARY_DIR}/vise-menu"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/run_package_test.cmake")
+    # A leak or runaway loop in the menu fails fast instead of eating the machine.
+    set_tests_properties(host.vise-menu PROPERTIES ENVIRONMENT DOTNET_GCHeapHardLimit=0x20000000 TIMEOUT 600)
+endif()

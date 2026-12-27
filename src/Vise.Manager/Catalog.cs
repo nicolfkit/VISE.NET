@@ -5,6 +5,7 @@ namespace Vise.Manager;
 internal sealed unsafe class Catalog
 {
     private HostApiV1* _host;
+    private readonly IModInput _input;
     private readonly string _root;
     private readonly string _config;
     private FileSystemWatcher? _watcher;
@@ -18,9 +19,10 @@ internal sealed unsafe class Catalog
     internal Preferences Preferences { get; }
     internal void Warn(string message) => ViseContext.WriteLog(_host, LogLevel.Warn, $"[Vise.Manager] {message}");
 
-    internal Catalog(HostApiV1* host, string modsDir)
+    internal Catalog(HostApiV1* host, string modsDir, IModInput input)
     {
         _host = host;
+        _input = input;
         _root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(modsDir));
         _config = Path.GetFullPath(Path.Combine(_root, "..", "config"));
         Preferences = new(new(Path.Combine(_config, "manager.json"), Warn, ConfigKind.Preferences));
@@ -68,7 +70,8 @@ internal sealed unsafe class Catalog
             {
                 var kind = name.Equals("manager", StringComparison.OrdinalIgnoreCase) ? ConfigKind.NestedMod : ConfigKind.Mod;
                 string file = kind == ConfigKind.NestedMod ? "manager.json" : name + ".json";
-                mod = new(path, new ConfigFile(Path.Combine(_config, file), Warn, kind), Warn);
+                mod = new(path, new ConfigFile(Path.Combine(_config, file), Warn, kind), Warn,
+                    Path.Combine(_config, name), _input);
                 Load(mod);
             }
             else if (reloadAll || changes?.Contains(name) == true)
@@ -190,7 +193,7 @@ internal sealed unsafe class Catalog
         }
         _watcher?.Dispose();
         for (int i = Mods.Count - 1; i >= 0; --i)
-            Mods[i].Unload(_host);
+            Mods[i].Unload(_host, onTick: false);
         Mods.Clear();
     }
 }

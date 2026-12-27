@@ -1,0 +1,12 @@
+[
+["scen_cat_sit","Sitting","SITTING","Bench, chair, barstool, curb, and ground sitting scenarios.",206],
+["scen_cat_stand","Standing & Idle","STANDING","Idle, patrol, shopkeeper, phone, and conversation stances.",164],
+["scen_cat_lean","Leaning","LEANING","Wall, rail, counter, and car leaning stances.",75],
+["scen_cat_lying","Lying & Lounging","LYING","Bed, beach towel, cabana, and lounging scenarios.",56],
+["scen_cat_carry","Carrying Props","CARRYING","Box, crate, drink, tray, and object carry scenarios.",55],
+["scen_cat_prop","World Props & Machines","PROPS","Vending machines, ATMs, terminals, and interactive props.",47],
+["scen_cat_vehicle","Vehicle Scenarios","VEHICLES","In-vehicle and vehicle-side ambient scenarios.",35],
+["scen_cat_itemuse","Item Use","ITEM USE","Handheld item-use scenarios.",16],
+["scen_cat_kneel_swim","Kneeling, Swim & Action","ACTION & SWIM","Kneeling, swimming, squatting, cowering, and walk scenarios.",38],
+["scen_cat_special","Shared, Lite & Dynamic","SPECIAL","Shared, lite, DPS, and RSP ambient scenarios.",50]
+]

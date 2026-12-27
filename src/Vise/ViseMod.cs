@@ -23,6 +23,8 @@ public abstract class ViseMod
     public virtual object? Settings => null;
     public virtual void OnSettingsChanged(string name) { }
     public virtual void OnLoad() { }
+    /// <summary>Delivered on the tick thread, including repeats, respecting exclusive capture.</summary>
+    public virtual void OnKeyPressed(KeyBind key, bool repeat) { }
     public virtual void OnTick(double dtSeconds) { }
     /// <summary>Clean up synchronously, including after a partially completed OnLoad.</summary>
     public virtual void OnUnload() { }

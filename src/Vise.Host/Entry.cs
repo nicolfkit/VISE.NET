@@ -129,13 +129,13 @@ public static unsafe class Entry
                 Host->RegisterKey(Host->Ctx, &Key, (void*)Token, &key) == Status.Ok)
                 _key = key;
 
-            if (_key.Id != 0 && Host->RegisterHud != null && Host->UnregisterHud != null &&
+            if (Host->RegisterHud != null && Host->UnregisterHud != null &&
                 ViseContext.QueryCapability(Host, "overlay_draw"u8) &&
                 Host->RegisterHud(Host->Ctx, &Hud, (void*)Token, &hud) == Status.Ok)
                 _hud = hud;
 
-            Manager.HudAvailable = _hud.Id != 0;
-            if (!Manager.HudAvailable)
+            Manager.MenuAvailable = _hud.Id != 0 && _key.Id != 0;
+            if (!Manager.MenuAvailable)
                 ViseContext.WriteLog(Host, LogLevel.Warn,
                     "[Vise.Manager] Menu unavailable. The host needs keyboard and overlay_draw support.");
 

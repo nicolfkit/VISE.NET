@@ -59,6 +59,7 @@ private:
 // Draw table that keeps the text of one frame.
 struct Frame {
     std::string text;
+    std::vector<std::string> selected; // text in the VISE Menu's selected-row ink
     int rects = 0;
 
     bool has(std::string_view needle) const { return text.find(needle) != std::string::npos; }
@@ -80,10 +81,13 @@ void VISE_CALL measure_text(void *, vise_str_view_t text, float scale, float *wi
     *width = static_cast<float>(text.len) * scale * 8;
     *height = scale * 16;
 }
-void VISE_CALL draw_text_px(void *ctx, float, float, vise_str_view_t text, float, int32_t, float, float,
-                            float, float, int32_t)
+void VISE_CALL draw_text_px(void *ctx, float, float, vise_str_view_t text, float, int32_t, float r, float g,
+                            float b, float, int32_t)
 {
-    static_cast<Frame *>(ctx)->text.append(text.data, text.len).push_back('\n');
+    Frame &frame = *static_cast<Frame *>(ctx);
+    frame.text.append(text.data, text.len).push_back('\n');
+    if (std::lround(r * 255) == 16 && std::lround(g * 255) == 20 && std::lround(b * 255) == 27)
+        frame.selected.emplace_back(text.data, text.len);
 }
 void VISE_CALL measure_text_px(void *, vise_str_view_t text, float size, int32_t, float *width,
                                float *height)
@@ -95,6 +99,24 @@ void VISE_CALL draw_gradient(void *, float, float, float, float, float, float, f
                              float, float, int32_t)
 {
 }
+
+std::set<uint32_t> g_canvases; // live preview images; touched by the render thread only
+uint32_t g_next_canvas = 0;
+
+uint32_t VISE_CALL create_canvas(void *, uint32_t, uint32_t)
+{
+    g_canvases.insert(++g_next_canvas);
+    return g_next_canvas;
+}
+int32_t VISE_CALL update_canvas(void *, uint32_t id, const uint8_t *, size_t, uint32_t)
+{
+    return g_canvases.contains(id);
+}
+int32_t VISE_CALL draw_canvas(void *, uint32_t id, float, float, float, float, float, float, float, float)
+{
+    return g_canvases.contains(id);
+}
+void VISE_CALL destroy_canvas(void *, uint32_t id) { g_canvases.erase(id); }
 
 // Call on any thread. Like VISE, runs every registered HUD callback.
 Frame render()
@@ -113,6 +135,10 @@ Frame render()
     draw.draw_text_px = draw_text_px;
     draw.measure_text_px = measure_text_px;
     draw.draw_rect_gradient = draw_gradient;
+    draw.create_canvas = create_canvas;
+    draw.update_canvas = update_canvas;
+    draw.draw_canvas = draw_canvas;
+    draw.destroy_canvas = destroy_canvas;
     for (const auto &[id, fn, user] : g_huds)
         fn(user, &draw);
     return frame;

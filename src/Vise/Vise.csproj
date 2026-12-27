@@ -1,5 +1,20 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <!-- Some public members lack XML comments. NU5131 expects a legacy nuspec
+         reference group for ref-only assets, which PackageReference discovers directly. -->
+    <NoWarn>$(NoWarn);CS1591;NU5131</NoWarn>
+    <PackageId>VISE.NET</PackageId>
+    <Authors>VISE.NET contributors</Authors>
+    <Description>Compile-time API for writing offline single-player VISE mods in .NET. The VISE.NET host supplies Vise.dll at runtime.</Description>
+    <RepositoryUrl>https://github.com/nicolfkit/VISE.NET</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageLicenseFile>LICENSE</PackageLicenseFile>
+    <!-- Compile-only assets keep the host's shared API out of mod build and publish outputs. -->
+    <BuildOutputTargetFolder>ref</BuildOutputTargetFolder>
+  </PropertyGroup>
   <ItemGroup>
+    <None Include="../../LICENSE" Pack="true" PackagePath="" />
     <InternalsVisibleTo Include="Vise.Host" />
     <InternalsVisibleTo Include="Vise.Manager" />
   </ItemGroup>

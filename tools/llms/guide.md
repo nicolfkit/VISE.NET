@@ -12,8 +12,10 @@ languages' APIs (`vise.*` in Luau, `vise::` in C++) do not exist in C#.
 
 ## Project and install
 
-The folder, DLL and project name must match. Point `HintPath` at `dotnet/host/Vise.dll`
-in the runner folder.
+The folder, DLL and project name must match. The `VISE.NET` package comes from the project's
+GitHub releases (not nuget.org): put the `.nupkg` in a folder and run
+`dotnet nuget add source <folder>` once. Without it, use
+`<Reference Include="Vise" HintPath="<runner>/dotnet/host/Vise.dll" Private="false" />`.
 
 ```xml
 <Project Sdk="Microsoft.NET.Sdk">
@@ -24,7 +26,7 @@ in the runner folder.
     <EnableDynamicLoading>true</EnableDynamicLoading>
   </PropertyGroup>
   <ItemGroup>
-    <Reference Include="Vise" HintPath="../host/Vise.dll" Private="false" />
+    <PackageReference Include="VISE.NET" Version="{{VERSION}}" />
   </ItemGroup>
 </Project>
 ```

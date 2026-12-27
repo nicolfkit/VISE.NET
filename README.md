@@ -36,13 +36,26 @@ VISE.NET has been checked against VISE 1.1.0, whose `vise.h` is identical to the
 
 ## Install
 
-There is no published release yet, so [build the installer](#build-from-source) first.
+Downloads are on the [releases page](https://github.com/nicolfkit/VISE.NET/releases). If none is listed yet, [build the installer](#build-from-source).
+
+**Windows**
 
 1. Close the game.
 2. Run `VISE.NET-<version>-Setup.exe` and choose your runner folder, the one holding `plugins\` and `vise_core.dll`.
 3. Start the game and look in `vise.log` for `[HelloMod] Hello from .NET!`.
 
 To install by hand, extract `VISE.NET-<version>-windows-x64.zip` into the runner folder. To uninstall, use Windows' installed apps list, or delete `plugins\vise-dotnet.asi` and the `dotnet` folder.
+
+**Linux, for runners under Wine or Proton**
+
+Download `install.sh` from the release, then give it the runner folder:
+
+```bash
+bash install.sh "/path/to/runner"
+bash install.sh --uninstall "/path/to/runner"
+```
+
+It downloads the latest release, checks its SHA-256 and extracts it. It needs `curl`, and `unzip` or Python 3. Native Linux runners are not supported, because the plugin is Windows only.
 
 ```text
 <runner folder>/
@@ -111,7 +124,7 @@ public override void OnSettingsChanged(string name) => Context.Log($"Changed {na
 
 You need the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0). Mods can be built on Windows or Linux.
 
-Create a folder called `ClockMod` and save this as `ClockMod.csproj`. Point `HintPath` at the `Vise.dll` from your install's `dotnet/host/` folder.
+Create a folder called `ClockMod` and save this as `ClockMod.csproj`:
 
 ```xml
 <Project Sdk="Microsoft.NET.Sdk">
@@ -120,10 +133,18 @@ Create a folder called `ClockMod` and save this as `ClockMod.csproj`. Point `Hin
     <EnableDynamicLoading>true</EnableDynamicLoading>
   </PropertyGroup>
   <ItemGroup>
-    <Reference Include="Vise" HintPath="../host/Vise.dll" Private="false" />
+    <PackageReference Include="VISE.NET" Version="0.4.0" />
   </ItemGroup>
 </Project>
 ```
+
+The `VISE.NET` package is attached to each release, not published on nuget.org. Download `VISE.NET.<version>.nupkg` into a folder and add that folder as a source once:
+
+```bash
+dotnet nuget add source /path/to/folder --name vise-net
+```
+
+To reference the DLL instead, replace the `PackageReference` with `<Reference Include="Vise" HintPath="path/to/Vise.dll" Private="false" />`. `Vise.dll` is attached to each release and installed in `dotnet/host/`.
 
 Save this as `ClockMod.cs`:
 
@@ -272,7 +293,7 @@ dotnet publish src/Vise.Host -c Release -o build/host
 dotnet publish samples/HelloMod -c Release -o build/HelloMod
 ```
 
-**Build the installer and zip** from WSL. This also needs Inno Setup 6, and writes to `dist/`:
+**Build every release asset** from WSL, or from Git Bash on Windows. This also needs Inno Setup 6, and writes to `dist/`:
 
 ```bash
 bash tools/package.sh
@@ -285,8 +306,10 @@ bash tools/package.sh
 | `contract/` | The boundary between the two |
 | `samples/` | Example mods |
 | `tests/` | [Offline tests](tests/README.md) with a simulated VISE host |
-| `tools/` | Packaging and Windows build scripts |
+| `tools/` | Packaging, Linux install and Windows build scripts |
 | `third_party/vise/` | VISE's ABI header |
+
+**Publish a release:** set `<Version>` in `Directory.Build.props`, then push a matching `v<version>` tag. The release workflow builds, tests and uploads the assets.
 
 [AGENTS.md](AGENTS.md) and `.herdr/` set up the AI agents used to develop the project. You don't need them to build it.
 

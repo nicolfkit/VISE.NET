@@ -1,0 +1,91 @@
+name: VISE.NET release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  # Builds and uploads the assets as a workflow artifact, without releasing.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5.0.1
+        with:
+          persist-credentials: false
+      - name: Check that the tag matches <Version>
+        run: |
+          version="$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' Directory.Build.props)"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match <Version> $version"
+            exit 1
+          fi
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+        env:
+          # host.private copies the installed runtime from Program Files.
+          DOTNET_INSTALL_DIR: 'C:\Program Files\dotnet'
+      - name: Install Inno Setup if missing
+        run: |
+          [ -x "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" ] || choco install innosetup -y --no-progress
+      - name: Build the release assets
+        run: bash tools/package.sh
+      - name: Publish Vise.Host and HelloMod for the native tests
+        run: |
+          dotnet publish src/Vise.Host/Vise.Host.csproj -c Release -o build/real-host
+          dotnet publish samples/HelloMod/HelloMod.csproj -c Release -o build/real-mod
+      - name: Build the native tests
+        run: |
+          root="$(cygpath -m "$GITHUB_WORKSPACE")"
+          cmake -S native -B build/native -A x64 -DBUILD_TESTING=ON \
+            "-DVISE_DOTNET_REAL_HOST_DIR:PATH=$root/build/real-host" \
+            "-DVISE_DOTNET_REAL_MOD_DIR:PATH=$root/build/real-mod" \
+            "-DVISE_DOTNET_PACKAGE:FILEPATH=$root/dist/VISE.NET-$VERSION-windows-x64.zip"
+          cmake --build build/native --config Release --parallel
+      # Require the packaged test even when the other tests are present.
+      - name: Test the packaged menu
+        run: ctest --test-dir build/native -C Release -R '^host\.vise-menu$' --no-tests=error --output-on-failure
+      - name: Run the remaining native tests
+        run: ctest --test-dir build/native -C Release -E '^host\.vise-menu$' --no-tests=error --output-on-failure
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-assets
+          if-no-files-found: error
+          path: |
+            dist/VISE.NET-${{ env.VERSION }}-Setup.exe
+            dist/VISE.NET-${{ env.VERSION }}-windows-x64.zip
+            dist/VISE.NET.${{ env.VERSION }}.nupkg
+            dist/Vise.dll
+            dist/Vise.xml
+            dist/install.sh
+            dist/SHA256SUMS
+
+  publish:
+    needs: build
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-assets
+          path: dist
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd dist && sha256sum -c SHA256SUMS)
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --title "VISE.NET ${GITHUB_REF_NAME#v}" --generate-notes

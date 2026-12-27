@@ -70,7 +70,8 @@ menu_files=""
 if [ "$checked" = "$latest" ]; then
     menu_files=""
 else
-    menu_files="$(git -C "$repo" diff --name-only "$checked" "$latest" -- plugins/vise-menu plugins/scarlett_image.cpp)" ||
+    menu_files="$(git -C "$repo" diff --name-only "$checked" "$latest" -- plugins/vise-menu plugins/scarlett_image.cpp sdk/include/vise_builtins.hpp \
+        plugins/vise-console/src/console_engine.cpp)" ||
         fail "could not diff menu files between $checked and $latest"
 fi
 
@@ -95,7 +96,7 @@ if [ "$header_state" = "differs" ]; then
     fi
 fi
 
-echo "## Menu files changed since checked"
+echo "## Menu and built-in native files changed since checked"
 echo
 if [ -z "$menu_files" ]; then
     echo "None."

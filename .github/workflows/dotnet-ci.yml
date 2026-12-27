@@ -9,6 +9,8 @@ on:
       - 'tests/**'
       - 'samples/**'
       - 'third_party/**'
+      - 'tools/**'
+      - 'llms.txt'
       - 'Directory.Build.props'
       - '.github/workflows/dotnet-ci.yml'
   pull_request:
@@ -19,6 +21,8 @@ on:
       - 'tests/**'
       - 'samples/**'
       - 'third_party/**'
+      - 'tools/**'
+      - 'llms.txt'
       - 'Directory.Build.props'
       - '.github/workflows/dotnet-ci.yml'
   workflow_dispatch:

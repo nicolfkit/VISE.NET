@@ -20,6 +20,7 @@ internal static unsafe partial class Program
             CheckManager(args[1]);
             CheckModApi();
             CheckViseMenu();
+            LlmsTests.Run(args[2]);
             return 0;
         }
         catch (Exception ex)

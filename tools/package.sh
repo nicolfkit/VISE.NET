@@ -32,6 +32,7 @@ for part in "host/fxr/$runtime" "shared/Microsoft.NETCore.App/$runtime"; do
 done
 cp "$DOTNET_WIN"/{LICENSE.txt,ThirdPartyNotices.txt} "$stage/dotnet/runtime/"
 cp "$ROOT/LICENSE" "$stage/dotnet/LICENSE.txt"
+cp "$ROOT/llms.txt" "$stage/dotnet/llms.txt"
 
 printf '%s\r\n' "VISE.NET $VERSION (.NET $runtime runtime included)" "" \
   "Requires VISE 1.0.0 or newer (header checked up to 1.1.0) in your runner folder." \

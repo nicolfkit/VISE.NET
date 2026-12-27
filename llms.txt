@@ -1,0 +1,643 @@
+# VISE.NET 0.3.0: writing mods (reference for language models)
+
+This file is generated and complete: it lists every type and member a mod can use.
+If something is not here, it does not exist. Do not invent APIs, natives or hashes,
+and say so when a request needs something VISE.NET does not offer.
+
+## What it is
+
+VISE is a modloader for offline single-player GTA VI runners. VISE.NET lets mods be
+written in C# (.NET 10) instead of C++ or Luau. The only API is `Vise.dll`. Other VISE
+languages' APIs (`vise.*` in Luau, `vise::` in C++) do not exist in C#.
+
+## Project and install
+
+The folder, DLL and project name must match. Point `HintPath` at `dotnet/host/Vise.dll`
+in the runner folder.
+
+```xml
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="Vise" HintPath="../host/Vise.dll" Private="false" />
+  </ItemGroup>
+</Project>
+```
+
+`dotnet publish -c Release -o out`, then copy `out/` to `dotnet/mods/<Name>/`. The
+in-game manager (F3) loads and hot-reloads it. Errors and `Context.Log` go to `vise.log`.
+The sample below relies on `ImplicitUsings`. Add `using Vise;` in every mod file, and
+`using Vise.Interop;` for `Status` and `NativeCtxV1`.
+
+## Rules (breaking these freezes or crashes the game, or disables the mod)
+
+- One public `ViseMod` subclass per DLL, with a public parameterless constructor.
+- All callbacks run on the game's script thread. Keep them short.
+- Never block on a task (`.Result`, `.Wait()`, `GetResult()`). `await` continues on a later tick.
+- The next `OnTick` can start before an earlier `await` finishes: guard long work with a flag.
+- Do not call natives from `Task.Run` or other threads, or from `OnLoad`. Check `Context.CanInvokeNatives`.
+- Catch exceptions on background threads: an unhandled one ends the game process.
+- `OnUnload` must finish synchronously, undo the mod's game changes and stop its timers and threads.
+- A mod whose callbacks fail three times is disabled.
+- Never use VISE script fibers.
+
+## Settings (shown in the F3 manager, saved automatically)
+
+Return the same object from `Settings` every time. Public properties with `[Setting]` and a
+public setter are editable: `bool`, `int`, `long`, `float`, `double`, `string`, non-flags
+enums, `KeyBind`, `SettingColor`. Others are read-only. `[SettingRange]` clamps numbers,
+`[SettingOptions]` makes a string a list. `[SettingAction]` turns a public parameterless
+`void` method into a button. Saved values are applied before `OnLoad`; later edits call
+`OnSettingsChanged(propertyName)`. Saved to `dotnet/config/<ModFolder>.json`.
+
+## Keys, HUD and input
+
+- Virtual keys are Windows codes: `'A'`-`'Z'`, `'0'`-`'9'`, F1 = `0x70`, Esc = `0x1B`,
+  Enter = `0x0D`, arrows = `0x25`-`0x28`. F3 belongs to the manager; F4 and Insert to VISE Menu.
+- Shortcuts: `Context.OnKeyPressed(() => Shortcut, Handler)`. Raw keys: override `OnKeyPressed`.
+- HUD: build a new `HudFrame` in `OnTick` and call `Context.SubmitHud(frame)` every tick it should
+  show. Design surface 1920x1080. Text, rectangles, gradients, lines and RGBA canvases only.
+  Needs the `overlay_draw` capability.
+- Menus: `Context.TryCaptureInput(toggleKey)` on a tick, draw only while `Context.HasInputCapture`,
+  `Context.ReleaseInput()` to close. There is no built-in widget toolkit: draw your own.
+
+## Events and capabilities
+
+`Context.Subscribe(name, (name, json) => ...)` and `Context.Emit(name, json)`. `"*"` gets all.
+VISE itself sends `vise:ped_spawn`, `vise:vehicle_spawn` and `vise:vehicle_shop` (payload
+`{"vehicle":<joaat of "<model>_base_spec">,"shop_types":[..]}`, only if subscribed by name).
+`Context.HasCapability` names: `overlay`, `overlay_draw`, `script_tick`, `natives`,
+`target_image`, `events`, `fibers`, `keyboard`, `pause_menu`, `log_read`. A capability
+existing in VISE does not mean VISE.NET has an API for it: there is none for pause menu
+entries, function hooks, fibers or log reading.
+
+## Calling the game
+
+There is no typed wrapper for game functions: call natives by 64-bit hash.
+
+```csharp
+if (Context.CanInvokeNatives &&
+    Context.ResolveNativeName("MISC::GET_GAME_TIMER", out ulong hash) == Status.Ok) // using Vise.Interop;
+{
+    NativeResult result = Context.Call(hash);
+    if (result.Ok && result.Count > 0)
+        Context.Log($"{result.UInt32} ms");
+}
+```
+
+- Use only signatures verified for the running build (`Context.GetTargetImage()?.Build`,
+  normally `1.0.2.1`). A wrong signature can crash the game. If you do not know a native's
+  signature or hash, say so instead of guessing.
+- Entity handles are two cells (`NativeHandle`), `Vector3` is two cells, strings are UTF-8.
+  Pass `new NativeOut<T>()` for output pointers.
+- `NativeResult` holds two return cells. For more, use `InvokeNative` with raw `ulong` cells
+  and a `returns` span of at least `NativeCtxV1.MaxReturns`.
+- `ViseContext.Joaat("name")` gives model and item hashes.
+
+## VISE built-in natives
+
+Added by VISE itself and called like any other native, by the hash below:
+`Context.Call(0x5649534553554231UL, "Hello", 3000)`. Signatures are upstream's notes,
+written for C++: `pos` is a `Vector3`, handles are `NativeHandle`, out parameters are
+`NativeOut<T>`. They need a VISE release that has them, so check `Status`.
+
+| Name | Hash | Signature |
+| :-- | :-- | :-- |
+| `VISE::_ADD_CASH` | `0x5649534543415331UL` | (pathset, delta) -> new balance (or -1 when unavailable). |
+| `VISE::_ADD_TEXT_MESSAGE` | `0x5649534554584D31UL` | (message_hash) -> bool. |
+| `VISE::_BANK_CREDIT` | `0x56495345424B4352UL` | (amount) -> credited amount (0 when full, -1 on error). |
+| `VISE::_BANK_DEBIT` | `0x56495345424B4442UL` | (amount) -> debited amount (0 when insufficient, -1 on error/busy). |
+| `VISE::_BANK_ROOM` | `0x56495345424B524DUL` | () -> remaining BuckMe bank room (0 when full, -1 on error). |
+| `VISE::_CLEAR_OBJECTIVE` | `0x564953454F424A30UL` | (id) -> bool. |
+| `VISE::_CLEAR_SUBTITLE` | `0x5649534553554230UL` | not documented upstream |
+| `VISE::_CLEAR_TEXT_LABEL` | `0x5649534554584C30UL` | (label_hash) -> bool. |
+| `VISE::_CLEAR_TIMECYCLE_VAR_OVERRIDE` | `0x5649534554435630UL` | (var_hash) -> bool. |
+| `VISE::_CLOCK_GET_MS_PER_MINUTE` | `0x56495345434C4D47UL` | () -> i32 real milliseconds per game minute. |
+| `VISE::_CLOCK_SET_MS_PER_MINUTE` | `0x56495345434C4D53UL` | (ms) -> bool (100..600000, or 0 to restore stock). |
+| `VISE::_CREATE_OBJECT` | `0x5649534543524F31UL` | (model_hash, pos, dynamic) -> 1 queued, 0 not queued. |
+| `VISE::_CREATE_OBJECT_TRACKED` | `0x5649534554524F31UL` | (model_hash, pos, dynamic) -> u32 request id (0 = refused). |
+| `VISE::_CREATE_PED` | `0x5649534550454431UL` | (model_hash, pos, heading_rad) -> 1 queued, 0 not queued. |
+| `VISE::_CREATE_PED_TRACKED` | `0x5649534554525031UL` | (model_hash, pos, heading_rad) -> u32 request id (0 = refused). |
+| `VISE::_CREATE_RELEASE` | `0x5649534554525831UL` | (request_id) -> true if request id was released. |
+| `VISE::_CREATE_RESULT` | `0x5649534554525231UL` | (request_id) -> { state, 16-byte entity handle }. |
+| `VISE::_CREATE_VEHICLE` | `0x5649534543525631UL` | (model_hash, pos, heading_rad) -> 1 queued, 0 busy, -1 refused. |
+| `VISE::_CREATE_VEHICLE_TRACKED` | `0x5649534554525631UL` | (model_hash, pos, heading_rad) -> u32 request id (0 = refused). |
+| `VISE::_DOOR_FIND_NEAREST` | `0x564953454452464EUL` | (x, y, z, max_radius) -> u64 closest streamed door id (0 if none). |
+| `VISE::_DOOR_GET_COUNT` | `0x5649534544524354UL` | () -> i32 live valid world door count. |
+| `VISE::_DOOR_GET_INFO` | `0x564953454452494EUL` | (door_id) -> { flags, open_ratio, target_ratio } (nullopt if not found). |
+| `VISE::_DOOR_GET_POS` | `0x5649534544525053UL` | (door_id) -> world position (nullopt if unstreamed/not found). |
+| `VISE::_DOOR_SNAPSHOT` | `0x564953454452534EUL` | () -> i32 count captured into calling thread's snapshot. |
+| `VISE::_DOOR_SNAPSHOT_AT` | `0x5649534544525341UL` | (index) -> u64 door id (0 if out of range). |
+| `VISE::_FLOW_ACTIVE_COUNT` | `0x5649534553544F06UL` | not documented upstream |
+| `VISE::_FLOW_ACTIVE_NODE` | `0x5649534553544F07UL` | not documented upstream |
+| `VISE::_FLOW_IS_RUNNING` | `0x5649534553544F05UL` | not documented upstream |
+| `VISE::_FLOW_PASS_NODE` | `0x5649534553544F09UL` | not documented upstream |
+| `VISE::_FLOW_REFRESH` | `0x5649534553544F08UL` | not documented upstream |
+| `VISE::_FLOW_RUN` | `0x5649534553544F01UL` | not documented upstream |
+| `VISE::_FLOW_STATUS` | `0x5649534553544F03UL` | not documented upstream |
+| `VISE::_GAME_IMAGE_BASE` | `0x5649534547424153UL` | () -> u64 load address of the game image. |
+| `VISE::_GAME_MEMORY` | `0x564953454D454D47UL` | () -> free main heap memory in MiB (or -1 when unknown). |
+| `VISE::_GET_BANK_BALANCE` | `0x5649534542414E4BUL` | (sync_hud) -> combined bank balance (or -1). |
+| `VISE::_GET_OUTFIT_COLLECTION_ITEM` | `0x564953454F434931UL` | (collection, index) -> packed (variant << 32 \| item_hash), 0 past end. |
+| `VISE::_GET_PAINT_COUNT` | `0x5649534556504E43UL` | () -> valid g_PaintCatalog entry count (0 if unavailable). |
+| `VISE::_GET_PAINT_INFO_AT` | `0x5649534556504E41UL` | (index) -> { paint_hash, packed_rgba }. |
+| `VISE::_GET_PAINT_RGB` | `0x5649534556504E52UL` | (paint_hash) -> packed RGBA u32 (nullopt if not found). |
+| `VISE::_GET_TEXT_LABEL` | `0x5649534554584C47UL` | (label_hash, out_buf, buf_size) -> byte length written without NUL (0 if absent). |
+| `VISE::_GET_TIMECYCLE_VAR` | `0x5649534554435647UL` | (var_hash) -> float value (NaN when variable does not exist). |
+| `VISE::_GET_VEHICLE_HANDLING_F32` | `0x5649534556484746UL` | (vehicle, field_hash) -> float (nullopt if absent/invalid). |
+| `VISE::_GET_VEHICLE_HANDLING_FIELD_AT` | `0x5649534556484641UL` | (index) -> canonical u32 JOAAT32 hash (0 on invalid index). |
+| `VISE::_GET_VEHICLE_HANDLING_FIELD_COUNT` | `0x5649534556484643UL` | () -> field count, or -1 on error. |
+| `VISE::_GET_VEHICLE_HANDLING_FIELD_NAME_AT` | `0x564953455648464EUL` | (index, out_buf, out_size) -> bytes written (excluding NUL). |
+| `VISE::_GET_VEHICLE_LIGHT_GROUP_AT` | `0x56495345564C4741UL` | (bit_index) -> u32 light-group hash (0 if out of range). |
+| `VISE::_GET_VEHICLE_LIGHT_GROUP_COUNT` | `0x56495345564C4743UL` | () -> g_LightGroupHashesByBitIdx count (0..64). |
+| `VISE::_GET_VEHICLE_MOD_KIT_GROUP_COUNT` | `0x56495345564D4743UL` | (kit_hash) -> group count (0 if unknown). |
+| `VISE::_GET_VEHICLE_MOD_KIT_HASH` | `0x56495345564D4B48UL` | (vehicle) -> u32 fitted mod kit hash (0 if none). |
+| `VISE::_GET_VEHICLE_MOD_KIT_ITEM_COUNT` | `0x56495345564D4943UL` | (kit_hash, group_index) -> item count (0 if out of range). |
+| `VISE::_GET_VEHICLE_MOD_KIT_ITEM_HASH` | `0x56495345564D4948UL` | (kit_hash, group_index, item_index) -> u32 item hash. |
+| `VISE::_GET_VEHICLE_PARAM_AT` | `0x5649534556504D49UL` | (index) -> { param_hash, tag }. |
+| `VISE::_GET_VEHICLE_PARAM_COUNT` | `0x5649534556504D43UL` | () -> parameter count, or -1 on error. |
+| `VISE::_GET_VEHICLE_PART_COUNT` | `0x5649534556505043UL` | (vehicle) -> part count, or -1 on error. |
+| `VISE::_GET_VEHICLE_PART_ID_AT` | `0x5649534556505049UL` | (vehicle, index) -> u32 part hash (0 on invalid index). |
+| `VISE::_GET_VEHICLE_PART_PARAM_BOOL` | `0x5649534556504742UL` | (vehicle, part_id, param_id) -> bool (nullopt if absent). |
+| `VISE::_GET_VEHICLE_PART_PARAM_F32` | `0x5649534556504746UL` | (vehicle, part_id, param_id) -> float value (nullopt if absent). |
+| `VISE::_GET_VEHICLE_PART_PARAM_I32` | `0x5649534556504749UL` | (vehicle, part_id, param_id) -> int32_t (nullopt if absent). |
+| `VISE::_GET_VEHICLE_PLATE_TEXT` | `0x5649534556504C47UL` | (vehicle, out_buf, out_size) -> bytes written (excluding NUL). |
+| `VISE::_GET_VEHICLE_PRESET_AT` | `0x5649534556505241UL` | (index) -> u32 preset hash (0 if out of range). |
+| `VISE::_GET_VEHICLE_PRESET_COUNT` | `0x5649534556505243UL` | () -> valid g_VehiclePresetCatalog entry count. |
+| `VISE::_GIVE_ITEM_TO_PED` | `0x5649534547495631UL` | (ped, item_hash, count, fit) -> true if game took the request. |
+| `VISE::_IS_MISSION_ACTIVE` | `0x5649534553544F02UL` | not documented upstream |
+| `VISE::_ITEM_COST_CLEAR` | `0x564953454943434CUL` | (item_hash) -> i32 (1 cleared, 0 not set, <0 on error). |
+| `VISE::_ITEM_COST_SET` | `0x5649534549435354UL` | (item_hash, price, template_hash) -> i32 status code. |
+| `VISE::_ITEM_INFO_ADD` | `0x5649534549494144UL` | (item_hash, template_hash) -> true if registered or already known. |
+| `VISE::_ITEM_INFO_COUNT` | `0x5649534549544354UL` | () -> u32 number of item infos. |
+| `VISE::_ITEM_INFO_FIND` | `0x564953454954464EUL` | (item_hash) -> u64 CItemInfo address (0 when unknown). |
+| `VISE::_ITEM_INFO_HASH_AT` | `0x5649534549544841UL` | (index) -> u32 item hash at sorted index. |
+| `VISE::_ITEM_INFO_PRELOAD` | `0x5649534549505245UL` | (item_hash, template_hash) -> i32 (1 listed/unlisted, 0 failed, -1 not ready). |
+| `VISE::_ITEM_OWN_KIT` | `0x56495345494B4954UL` | (item_hash) -> i32 (1 done, 0 unknown item, -1 not ready). |
+| `VISE::_ITEM_SET_ADD_LIKE` | `0x564953455341444CUL` | (item_hash, template_hash) -> nodes modified (<0 on error). |
+| `VISE::_ITEM_SET_ADD_SECTION` | `0x5649534553414453UL` | (parent_key, new_key, template_key, item_hash) -> sections added (<0 on error). |
+| `VISE::_ITEM_SET_ADD_TO_NODE` | `0x564953455341544EUL` | (node_key, item_hash) -> nodes modified (<0 on error). |
+| `VISE::_ITEM_SET_NAME` | `0x56495345494E414DUL` | (item_hash, name) -> i32 (1 done, <0 on error). |
+| `VISE::_LAW_GET_MAX_WANTED` | `0x564953454C41574DUL` | () -> i32 max wanted stars (0..6, or -1 if unavailable). |
+| `VISE::_LAW_GET_PED_FLAGS` | `0x564953454C415746UL` | (ped) -> u32 m_lawFlags (nullopt if absent). |
+| `VISE::_LAW_GET_PED_INCIDENT_ID` | `0x564953454C415749UL` | (ped) -> i32 active law incident id (0 if none). |
+| `VISE::_LAW_GET_PED_STATE` | `0x564953454C415753UL` | (ped) -> { wanted_level, wanted_score, num_pursuers } (nullopt if absent). |
+| `VISE::_LAW_GET_THREAT_STATE` | `0x564953454C415754UL` | (ped) -> i32 threat state (-1 if unavailable). |
+| `VISE::_LAW_SET_PED_FLAG` | `0x564953454C415742UL` | (ped, bit_index, enabled) -> bool (12 verified bits only). |
+| `VISE::_LOAD_OUTFIT_COLLECTION` | `0x564953454F434C31UL` | (collection) -> bool. |
+| `VISE::_LX_BANK` | `0x4C5842414E4B3031UL` | (sync_hud) -> combined bank balance alias (or -1). |
+| `VISE::_PED_BONE_CLEAR` | `0x564953455042434CUL` | (ped, bone_index) -> bool. |
+| `VISE::_PED_BONE_CLEAR_ALL` | `0x5649534550424341UL` | (ped) -> bool. |
+| `VISE::_PED_BONE_COUNT` | `0x5649534550424354UL` | (ped) -> i32. |
+| `VISE::_PED_BONE_OVERRIDE_COUNT` | `0x5649534550424F43UL` | (ped) -> i32. |
+| `VISE::_PED_BONE_SET_OFFSET` | `0x564953455042534FUL` | (ped, bone_index, ox, oy, oz, blend) -> bool. |
+| `VISE::_PED_BONE_SET_ROTATION` | `0x5649534550425352UL` | (ped, bone_index, rx, ry, rz, blend) -> bool. |
+| `VISE::_PED_BONE_SET_SCALE` | `0x5649534550425353UL` | (ped, bone_index, sx, sy, sz, blend) -> bool. |
+| `VISE::_PHONE_CALL_STATE` | `0x5649534550484332UL` | (action) -> { phase, call_id, contact }. |
+| `VISE::_PHONE_END_CALL` | `0x5649534550484330UL` | (reason) -> bool. |
+| `VISE::_PHONE_INCOMING_CALL` | `0x5649534550484331UL` | (contact, caller, status, flags) -> u32 call id. |
+| `VISE::_PHONE_NOTIFY` | `0x5649534550484E31UL` | (contact, sender, title, body, flags) -> u32 notice id. |
+| `VISE::_PHONE_PLAY_SOUND` | `0x5649534550485331UL` | (cue) -> bool. |
+| `VISE::_POOL_COUNT_IN_RADIUS` | `0x56495345504C4352UL` | (kind, x, y, z, radius) -> i32 count of live valid entities in sphere. |
+| `VISE::_POOL_FIND_NEAREST` | `0x56495345504C464EUL` | (kind, x, y, z, max_radius, exclude) -> 16-byte entity handle. |
+| `VISE::_POOL_GET_CAPACITY` | `0x56495345504C4350UL` | (kind) -> i32 slot capacity (0 on invalid/unready pool). |
+| `VISE::_POOL_GET_COUNT` | `0x56495345504C4354UL` | (kind) -> i32 count of live valid entities in pool. |
+| `VISE::_POOL_SNAPSHOT` | `0x56495345504C534EUL` | (kind) -> i32 count captured in the thread-local snapshot. |
+| `VISE::_POOL_SNAPSHOT_AT` | `0x56495345504C5341UL` | (kind, index) -> 16-byte entity handle (invalid/zero if out of range). |
+| `VISE::_REQUEST_MODEL_OUTFIT` | `0x564953454D4F5231UL` | (model_hash, outfit_hash) -> 16-byte outfit request handle. |
+| `VISE::_RESET_VEHICLE_HANDLING` | `0x5649534556485241UL` | (vehicle) -> bool. |
+| `VISE::_RESET_VEHICLE_HANDLING_FIELD` | `0x5649534556485246UL` | (vehicle, field_hash) -> bool. |
+| `VISE::_RESET_VEHICLE_PART_PARAM` | `0x5649534556505254UL` | (vehicle, part_id, param_id) -> bool. |
+| `VISE::_SET_ENTITY_CAN_BREAK` | `0x5649534546524731UL` | (entity, can_break) -> number of fragment instances updated. |
+| `VISE::_SET_INTERACTION_PROMPT_TEXT` | `0x5649534549505431UL` | (interaction_id, text) -> void. Returns true on VISE_OK. |
+| `VISE::_SET_TEXT_LABEL` | `0x5649534554584C31UL` | (label_hash, words) -> bool. |
+| `VISE::_SET_TIMECYCLE_VAR_OVERRIDE` | `0x5649534554435631UL` | (var_hash, value) -> bool. |
+| `VISE::_SET_VEHICLE_HANDLING_F32` | `0x5649534556485346UL` | (vehicle, field_hash, value) -> bool. |
+| `VISE::_SET_VEHICLE_PART_PARAM_BOOL` | `0x5649534556505342UL` | (vehicle, part_id, param_id, value) -> bool. |
+| `VISE::_SET_VEHICLE_PART_PARAM_F32` | `0x5649534556505346UL` | (vehicle, part_id, param_id, value) -> bool. |
+| `VISE::_SET_VEHICLE_PART_PARAM_I32` | `0x5649534556505349UL` | (vehicle, part_id, param_id, value) -> bool. |
+| `VISE::_SET_VEHICLE_PLATE_TEXT` | `0x5649534556504C53UL` | (vehicle, text) -> bool (1..8 printable ASCII chars). |
+| `VISE::_SHOW_HINT` | `0x56495345484E5431UL` | (title, body, seconds, f34, f38, f3c, f40) -> message id (0 on refusal). title may be nullptr or "" for no title line; body must be non-null. |
+| `VISE::_SHOW_OBJECTIVE` | `0x564953454F424A31UL` | (text, duration_ms) -> u32 objective id (0 on refusal). |
+| `VISE::_SHOW_SUBTITLE` | `0x5649534553554231UL` | not documented upstream |
+| `VISE::_SMS_CLEAR_THREAD` | `0x56495345534D5330UL` | (contact) -> bool. |
+| `VISE::_SMS_POLL_REPLY` | `0x56495345534D5333UL` | (contact, choice) -> { reply, unread }. |
+| `VISE::_SMS_SEND` | `0x56495345534D5331UL` | (contact, body, direction, stock_hash) -> u32 message id. |
+| `VISE::_SMS_SET_REPLIES` | `0x56495345534D5332UL` | (contact, replies) -> reply count (or -1 on error). |
+| `VISE::_SOCIAL_ADD_COMMENT` | `0x56495345534F4333UL` | (...) -> u32 comment id (0 on refusal). |
+| `VISE::_SOCIAL_ADD_POST` | `0x56495345534F4332UL` | (...) -> u32 post id (0 on refusal). |
+| `VISE::_SOCIAL_CLEAR` | `0x56495345534F4336UL` | () -> bool. |
+| `VISE::_SOCIAL_POLL_EVENT` | `0x56495345534F4335UL` | () -> { kind, primary_id, secondary_id }. |
+| `VISE::_SOCIAL_REGISTER_PROFILE` | `0x56495345534F4331UL` | (...) -> u32 profile id (0 on refusal). |
+| `VISE::_SOCIAL_REMOVE` | `0x56495345534F4338UL` | (kind, id) -> bool. |
+| `VISE::_SOCIAL_SET_IMAGE` | `0x56495345534F4339UL` | (post_id, image_key, u, v, w, h) -> bool. |
+| `VISE::_SOCIAL_SET_INTERACT` | `0x56495345534F4341UL` | (post_id, metadata) -> bool. |
+| `VISE::_SOCIAL_SET_LIKE` | `0x56495345534F4334UL` | (kind, id, liked) -> new like count (or -1 on error). |
+| `VISE::_SOCIAL_SNAPSHOT` | `0x56495345534F4337UL` | (out_buf, capacity) -> required byte count including NUL (or -1). Pass out_buf = nullptr, capacity = 0 to query required size. |
+| `VISE::_START_GPS_ROUTE` | `0x5649534547505331UL` | (slot, colour, flags, target_pos, target_entity) -> true if dispatched. |
+| `VISE::_START_GPS_ROUTE_TO_BLIP` | `0x5649534547505332UL` | (slot, colour, flags, blip) -> true if dispatched. |
+| `VISE::_STORE_COUNTER_OPEN` | `0x56495345434E5452UL` | (x, y, z, reach[, wanted_category]) -> 1 opened, 0 none in reach, <0 error. |
+| `VISE::_STORE_ITEM_ADD` | `0x5649534553544941UL` | (item_hash, price, template_hash) -> i32 status code. |
+| `VISE::_STORE_ITEM_INFO` | `0x5649534553544946UL` | (item_hash) -> hit count (or -1 if unknown/not ready). |
+| `VISE::_STORE_ITEM_SHOW` | `0x5649534553545348UL` | (item_hash, visible) -> 1 updated, 0 unknown, -1 not ready. |
+| `VISE::_STORE_KIT_LOADED` | `0x56495345534B4954UL` | (item_hash) -> 1 loaded, 0 not loaded, -1 unknown. |
+| `VISE::_STORE_OPEN_SECTION` | `0x564953454F50534EUL` | (section_key, seconds) -> rack lists redirected (0 off, <0 error). |
+| `VISE::_STORE_RACKS_WATCH` | `0x56495345524B5754UL` | () -> live rack count (or -1 when unavailable). |
+| `VISE::_STORY_SAVE_WRITE_COUNT` | `0x5649534553544F04UL` | not documented upstream |
+| `VISE::_TEXT_SET` | `0x5649534554585354UL` | (text_hash, words) -> bool. |
+| `VISE::_VEHICLE_KIT_ADD` | `0x56495345564B4144UL` | (kit_hash, model, shop_types, shop_count, name, description, parts, part_count) -> i32 (1 on sale, <0 refused). description may be null. |
+| `VISE::_WARDROBE_ADD_ITEM` | `0x5649534557524441UL` | not documented upstream |
+| `VISE::_WARDROBE_GET_ITEM` | `0x5649534557524447UL` | not documented upstream |
+| `VISE::_WARDROBE_GRANT` | `0x5649534557475254UL` | (item_hash, slot_hash, mode) -> i32 status code. |
+| `VISE::_WARDROBE_GRANT_V` | `0x5649534557475256UL` | (item_hash, slot_hash, mode, variant) -> i32 status code. |
+| `VISE::_WARDROBE_HAS_ITEM` | `0x5649534557524448UL` | not documented upstream |
+| `VISE::_WARDROBE_ITEM_COUNT` | `0x5649534557524443UL` | not documented upstream |
+| `VISE::_WARDROBE_SLOT_OF` | `0x5649534557534C54UL` | (item_hash) -> u32 slot hash (0 when unknown). |
+| `VISE::_WEAPON_INFO_COUNT` | `0x5649534557494354UL` | () -> i32. |
+| `VISE::_WEAPON_INFO_GET_U32` | `0x5649534557494755UL` | (weapon_hash, field_hash) -> (found, value). |
+| `VISE::_WEAPON_INFO_HASH_AT` | `0x5649534557494841UL` | (index) -> u32. |
+| `VISE::_WEAPON_INFO_RESET` | `0x5649534557495253UL` | (weapon_hash, field_hash) -> bool. |
+| `VISE::_WEAPON_INFO_RESET_ALL` | `0x5649534557495241UL` | (weapon_hash = 0) -> bool (0 resets all weapons). |
+| `VISE::_WEAPON_INFO_SET_U32` | `0x5649534557495355UL` | (weapon_hash, field_hash, value) -> bool. |
+| `VISE::_WEATHER_CLEAR_SNOW_OVERRIDE` | `0x5649534557534E43UL` | () -> bool. |
+| `VISE::_WEATHER_CLEAR_WETNESS_OVERRIDE` | `0x5649534557575443UL` | () -> bool. |
+| `VISE::_WEATHER_GET_SNOW_OVERRIDE` | `0x5649534557534E47UL` | () -> f32 snow override (< 0 when inactive). |
+| `VISE::_WEATHER_GET_WETNESS` | `0x5649534557575447UL` | () -> f32 live surface wetness. |
+| `VISE::_WEATHER_SET_SNOW_OVERRIDE` | `0x5649534557534E53UL` | (level) -> bool (clamped/validated [0.0, 1.0]). |
+| `VISE::_WEATHER_SET_WETNESS_OVERRIDE` | `0x5649534557575453UL` | (level) -> bool ([0.0, 1.0]). |
+| `VISE::_WEATHER_TYPE_AT` | `0x5649534557544154UL` | (index) -> u32 weather JOAAT32 hash (0 if out of range). |
+| `VISE::_WEATHER_TYPE_COUNT` | `0x5649534557544354UL` | () -> i32 count of live loaded weather types. |
+| `VISE::_WIND_CLEAR_DIRECTION_OVERRIDE` | `0x56495345574E4443UL` | () -> bool. |
+| `VISE::_WIND_SET_DIRECTION_OVERRIDE` | `0x56495345574E4453UL` | (x, y, z) -> bool (normalized by core). |
+
+## Complete public API
+
+Bodies are omitted.
+
+```csharp
+// src/Vise/ViseMod.cs
+namespace Vise;
+
+[AttributeUsage(AttributeTargets.Class, Inherited = false)]
+public sealed class ViseModInfoAttribute(string name, string version, string author) : Attribute
+{
+    public string Name { get; }
+    public string Version { get; }
+    public string Author { get; }
+}
+/// <summary>
+/// Derive one public, parameterless mod per assembly. Callbacks run with a per-mod
+/// synchronization context. Await Task.Yield() to resume on the next tick pump.
+/// Never block a callback with Task.Wait(), .Result or GetAwaiter().GetResult().
+/// Waiting for a continuation that needs another tick deadlocks the script thread.
+/// Finish cleanup synchronously in OnUnload, as no further ticks will run.
+/// </summary>
+public abstract class ViseMod
+{
+    public ViseContext Context { get; }
+    /// <summary>Return the same settings instance each time. Saved values are applied before OnLoad.</summary>
+    public virtual object? Settings { get; }
+    public virtual void OnSettingsChanged(string name);
+    public virtual void OnLoad();
+    /// <summary>Delivered on the tick thread, including repeats, respecting exclusive capture.</summary>
+    public virtual void OnKeyPressed(KeyBind key, bool repeat);
+    public virtual void OnTick(double dtSeconds);
+    /// <summary>Clean up synchronously, including after a partially completed OnLoad.</summary>
+    public virtual void OnUnload();
+}
+public enum LogLevel { Trace = 0, Debug = 1, Info = 2, Warn = 3, Error = 4 }
+[Flags]
+public enum EventFlags : uint
+{
+    None = 0,
+    Deferred = 1,
+    /// <summary>Skip the entire vise-dotnet plugin, including other managed mods.</summary>
+    ExcludeSelf = 2
+}
+public readonly record struct TargetImageInfo( uint CoffTimestamp, ulong BaseAddress, ulong ImageSize, string Build);
+
+// src/Vise/ViseContext.cs
+namespace Vise;
+
+/// <summary>
+/// Services owned by one mod. Call from mod callbacks or their tick continuations.
+/// Logging and event emission are also available from background threads.
+/// </summary>
+public sealed unsafe partial class ViseContext
+{
+    public void Log(string message, LogLevel level = LogLevel.Info);
+    public bool HasCapability(string name);
+    public TargetImageInfo? GetTargetImage();
+    public Status ResolveNativeName(string name, out ulong hash);
+    /// <summary>
+    /// Invoke on the script thread using raw 64-bit slots. Supply space for four
+    /// return slots. Only the first returnCount slots are valid on success.
+    /// </summary>
+    public Status InvokeNative(ulong hash, ReadOnlySpan<ulong> args, Span<ulong> returns, out int returnCount);
+    /// <summary>True in script callbacks, including cleanup during tick-driven disable or reload.</summary>
+    public bool CanInvokeNatives { get; }
+}
+
+// src/Vise/Events.cs
+namespace Vise;
+
+public sealed unsafe partial class ViseContext
+{
+    /// <summary>
+    /// Subscribe by name or "*" for all events. The callback receives the name
+    /// and JSON payload (empty for nil). Dispose early or leave cleanup to unload.
+    /// </summary>
+    public IDisposable Subscribe(string name, Action<string, string> callback);
+    public Status Emit(string name, string payloadJson = "", EventFlags flags = EventFlags.None);
+}
+
+// src/Vise/Keys.cs
+namespace Vise;
+
+public sealed partial class ViseContext
+{
+    /// <summary>Resolve the current binding on each key press. Runs on the tick thread while the menu is closed.</summary>
+    public IDisposable OnKeyPressed(Func<KeyBind> bind, Action handler);
+}
+
+// src/Vise/Settings.cs
+namespace Vise;
+
+[AttributeUsage(AttributeTargets.Property)]
+public sealed class SettingAttribute(string label) : Attribute
+{
+    public string Label { get; }
+    public string Description { get; set; }
+    public string Category { get; set; }
+    public int Order { get; set; }
+}
+[AttributeUsage(AttributeTargets.Property)]
+public sealed class SettingRangeAttribute(double min, double max) : Attribute
+{
+    public double Min { get; }
+    public double Max { get; }
+    public double Step { get; set; }
+}
+[AttributeUsage(AttributeTargets.Property)]
+public sealed class SettingOptionsAttribute(params string[] options) : Attribute
+{
+    public string[] Options { get; }
+}
+[AttributeUsage(AttributeTargets.Method)]
+public sealed class SettingActionAttribute(string label) : Attribute
+{
+    public string Label { get; }
+    public string Description { get; set; }
+    public string Category { get; set; }
+    public int Order { get; set; }
+}
+[Flags]
+public enum KeyModifiers { None = 0, Shift = 1, Ctrl = 2, Alt = 4 }
+/// <summary>Windows virtual key and exact modifiers. Zero disables the binding.</summary>
+public readonly record struct KeyBind(int VirtualKey, KeyModifiers Modifiers = KeyModifiers.None)
+{
+    public static KeyBind None { get; }
+    public char ToCharacter();
+}
+public readonly record struct SettingColor(byte R, byte G, byte B, byte A = 255);
+
+// src/Vise/HudFrame.cs
+namespace Vise;
+
+public enum TextAlign { Left, Center, Right }
+public enum TextWeight { Regular, Semibold, Bold }
+/// <summary>Tick-side draw list. Coordinates use a 1920x1080 design surface, scaled to fit the viewport.</summary>
+public sealed class HudFrame
+{
+    public void Rect(float x, float y, float width, float height, SettingColor color, float rounding = 0);
+    public void Gradient(float x, float y, float width, float height, SettingColor left, SettingColor right);
+    /// <summary>Draw a snapshot of a canvas, optionally multiplying its RGBA by a tint.</summary>
+    public void Canvas(HudCanvas canvas, float x, float y, float width, float height, SettingColor? tint = null);
+    public void Line(float x, float y, float x2, float y2, SettingColor color, float thickness = 1);
+    public void Text(float x, float y, string text, float size, SettingColor color, TextWeight weight = TextWeight.Regular, TextAlign align = TextAlign.Left, float maxWidth = 1920);
+}
+public sealed partial class ViseContext
+{
+    /// <summary>Per-mod data directory under dotnet/config. Create it before writing files.</summary>
+    public string ConfigDirectory { get; }
+    /// <summary>Replace this tick's HUD with a copy. Frames expire at the next tick.</summary>
+    public void SubmitHud(HudFrame frame);
+    /// <summary>Request exclusive keyboard input and game control suppression. The manager takes priority.</summary>
+    public bool TryCaptureInput(KeyBind toggle);
+    public bool HasInputCapture { get; }
+    public void ReleaseInput();
+    public bool IsKeyDown(int virtualKey);
+}
+
+// src/Vise/HudCanvas.cs
+namespace Vise;
+
+/// <summary>RGBA8 artwork for HudFrame.Canvas. Update copies the source on the calling thread.</summary>
+public sealed class HudCanvas : IDisposable
+{
+    public int Width { get; }
+    public int Height { get; }
+    public HudCanvas(int width, int height, ReadOnlySpan<byte> rgba, int strideBytes = 0);
+    public void Update(ReadOnlySpan<byte> rgba, int strideBytes = 0);
+    /// <summary>Releases the local image. Submitted snapshots remain valid until replaced.</summary>
+    public void Dispose();
+}
+
+// src/Vise/Native.cs
+namespace Vise;
+
+/// <summary>A two-cell game handle. Both halves are significant.</summary>
+public readonly record struct NativeHandle(ulong Low, ulong High)
+{
+    public bool IsValid { get; }
+}
+/// <summary>One logical argument. Strings and out pointers live only for the synchronous call.</summary>
+public readonly struct NativeArg
+{
+    public static implicit operator NativeArg(int value);
+    public static implicit operator NativeArg(uint value);
+    public static implicit operator NativeArg(ulong value);
+    public static implicit operator NativeArg(bool value);
+    public static implicit operator NativeArg(float value);
+    public static implicit operator NativeArg(string value);
+    public static implicit operator NativeArg(NativeHandle value);
+    public static implicit operator NativeArg(Vector3 value);
+    public static implicit operator NativeArg(NativeOut value);
+}
+public abstract class NativeOut
+{
+}
+/// <summary>Receives one native output of up to 16 bytes, e.g. a float, Vector3 or NativeHandle.</summary>
+public sealed class NativeOut<T> : NativeOut where T : unmanaged
+{
+    public T Value { get; }
+    public unsafe NativeOut();
+    /// <summary>Provide an initial value for an in/out parameter, such as a blip id.</summary>
+    public NativeOut(T initial) : this();
+}
+/// <summary>Check Ok and Count before consuming a return value. Missing cells read as zero.</summary>
+public readonly record struct NativeResult(Status Status, int Count, ulong Low, ulong High)
+{
+    public bool Ok { get; }
+    public uint UInt32 { get; }
+    public int Int32 { get; }
+    public bool Bool { get; }
+    public float Float { get; }
+    public NativeHandle Handle { get; }
+    public Vector3 Vector { get; }
+}
+public sealed unsafe partial class ViseContext
+{
+    /// <summary>VISE's case-insensitive ASCII Jenkins one-at-a-time hash.</summary>
+    public static uint Joaat(string name);
+    /// <summary>Invoke a native on the script tick. Use only signatures verified for the target build.</summary>
+    public NativeResult Call(ulong hash, params ReadOnlySpan<NativeArg> args);
+}
+
+// src/Vise/Interop/Abi.cs
+namespace Vise.Interop;
+
+public enum Status
+{
+    Ok = 0,
+    InvalidArg = 1,
+    AbiMismatch = 2,
+    NotSupported = 3,
+    AlreadyRegistered = 4,
+    OutOfMemory = 5,
+    NotFound = 6,
+    Unavailable = 7,
+    Internal = 8
+}
+[StructLayout(LayoutKind.Sequential)]
+public unsafe struct NativeCtxV1
+{
+    public const int MaxArgs = 32;
+    public const int MaxReturns = 4;
+    public uint Size;
+    public uint ArgCount;
+    public uint ReturnCount;
+    public uint Flags;
+    public fixed ulong Args[MaxArgs];
+    public fixed ulong Returns[MaxReturns];
+}
+```
+
+## Full example: HelloMod
+
+```csharp
+using Vise;
+using Vise.Interop;
+
+[ViseModInfo("HelloMod", "0.2.0", "VISE.NET")]
+public sealed class HelloMod : ViseMod
+{
+    private long _ticks;
+
+    public enum Style { Plain, Uppercase, Lowercase }
+
+    // You can also return a separate settings object. Keep its identity stable.
+    public override object Settings => this;
+
+    [Setting("Greeting", Category = "Message", Order = 1, Description = "Text written to vise.log.")]
+    public string Greeting { get; set; } = "Hello from .NET!";
+
+    [Setting("Style", Category = "Message", Order = 2)]
+    public Style LetterCase { get; set; }
+
+    [Setting("Prefix", Category = "Message", Order = 3), SettingOptions("None", "Time", "Tick")]
+    public string Prefix { get; set; } = "None";
+
+    [Setting("Copies", Category = "Message", Order = 4), SettingRange(1, 5)]
+    public int Copies { get; set; } = 1;
+
+    [Setting("Shortcut", Category = "Message", Order = 5, Description = "Write the greeting while the menu is closed.")]
+    public KeyBind Shortcut { get; set; } = new('H', KeyModifiers.Ctrl);
+
+    [SettingAction("Write greeting", Category = "Message", Order = 6)]
+    public void SayHello()
+    {
+        string prefix = Prefix switch
+        {
+            "Time" => $"[{DateTime.Now:HH:mm:ss}] ",
+            "Tick" => $"[Tick {_ticks}] ",
+            _ => ""
+        };
+        string message = LetterCase switch
+        {
+            Style.Uppercase => Greeting.ToUpperInvariant(),
+            Style.Lowercase => Greeting.ToLowerInvariant(),
+            _ => Greeting
+        };
+        for (int i = 0; i < Copies; ++i)
+            Context.Log(prefix + message);
+    }
+
+    [Setting("Preview enabled", Category = "Palette", Description = "Log the swatch values when they change.")]
+    public bool Preview { get; set; } = true;
+
+    [Setting("Swatch", Category = "Palette", Order = 1)]
+    public SettingColor Tint { get; set; } = new(97, 235, 197);
+
+    [Setting("Brightness", Category = "Palette", Order = 2), SettingRange(0, 1, Step = .05)]
+    public float Brightness { get; set; } = 1;
+
+    [Setting("Opacity", Category = "Palette", Order = 3), SettingRange(0, 1, Step = .025)]
+    public double Opacity { get; set; } = 1;
+
+    [Setting("Palette ID", Category = "Palette", Order = 4), SettingRange(0, 5000000000, Step = 10)]
+    public long PaletteId { get; set; } = 3000000000;
+
+    public override void OnSettingsChanged(string name)
+    {
+        Context.Log($"Changed {name}");
+        if (Preview && name is nameof(Tint) or nameof(Brightness) or nameof(Opacity) or nameof(PaletteId))
+            Context.Log($"Palette {PaletteId} RGBA = {Tint.R * Brightness:F0}, {Tint.G * Brightness:F0}, " +
+                $"{Tint.B * Brightness:F0}, {Tint.A * Opacity:F0}");
+    }
+
+    public override void OnLoad()
+    {
+        Context.OnKeyPressed(() => Shortcut, SayHello);
+        SayHello();
+    }
+
+    public override async void OnTick(double dtSeconds)
+    {
+        if (++_ticks != 1)
+            return;
+
+        if (Context.HasCapability("natives"))
+            LogGameTimer();
+
+        // The host pumps this continuation before the next OnTick.
+        await Task.Yield();
+        Context.Log("Resumed on the script thread.");
+    }
+
+    private void LogGameTimer()
+    {
+        const string name = "MISC::GET_GAME_TIMER";
+        Status status = Context.ResolveNativeName(name, out ulong hash);
+        if (status == Status.Ok)
+        {
+            Span<ulong> result = stackalloc ulong[NativeCtxV1.MaxReturns];
+            status = Context.InvokeNative(hash, [], result, out int count);
+            if (status == Status.Ok && count > 0)
+            {
+                Context.Log($"Game timer is {(uint)result[0]} ms.");
+                return;
+            }
+        }
+
+        Context.Log($"{name} returned no value ({status}).", LogLevel.Warn);
+    }
+
+    public override void OnUnload() => Context.Log($"Goodbye after {_ticks} ticks.");
+}
+```

@@ -1,4 +1,5 @@
 # VISE.NET
+[![BuyMeACoffee](https://raw.githubusercontent.com/pachadotdev/buymeacoffee-badges/main/bmc-donate-yellow.svg)](https://buymeacoffee.com/nicolfkit)
 
 **Write [VISE](https://github.com/letilav0/VISE) mods in C#.**
 

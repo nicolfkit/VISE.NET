@@ -60,6 +60,7 @@ int main(void)
     FIELD(DrawApiV1, update_canvas, UpdateCanvas);
     FIELD(DrawApiV1, draw_canvas, DrawCanvas);
     FIELD(DrawApiV1, destroy_canvas, DestroyCanvas);
+    FIELD(DrawApiV1, draw_game_backdrop, DrawGameBackdrop);
 
     SIZE(HostApiV1);
     FIELD(HostApiV1, size, Size);

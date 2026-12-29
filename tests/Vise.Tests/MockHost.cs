@@ -6,6 +6,7 @@ using Vise;
 using Vise.Interop;
 
 internal enum NativeSupport { Unavailable, Available, MissingSlot }
+internal enum BackdropSupport { Available, Unavailable, MissingSlot, PartialSlot }
 
 // One session at a time. Registration and shutdown happen with dispatch paused.
 internal static unsafe class MockHost
@@ -40,11 +41,14 @@ internal static unsafe class MockHost
     public static NativeSupport Natives;
     public static bool GameNatives;
     public static bool CanvasSlots = true;
+    public static ushort AbiMinor = 10;
     public static string Build = "1.0.2.1";
     public static readonly List<(ulong Group, ulong Control)> DisabledControls = [];
     public static readonly Dictionary<ulong, int> NativeCounts = [];
     public static readonly List<(ulong Hash, ulong[] Args)> WatchedCalls = [];
     public static readonly HashSet<ulong> Watch = [];
+    // Fixtures set these with a "qa.native" event carrying the hash and then each return slot.
+    private static readonly Dictionary<ulong, ulong[]> returns = [];
     public static int HudCount => hud.Count;
     public static int KeyCount => keys.Count;
     public static int TickCount => ticks.Count;
@@ -60,6 +64,7 @@ internal static unsafe class MockHost
         NativeCounts.Clear();
         WatchedCalls.Clear();
         Watch.Clear();
+        returns.Clear();
         Recorder.ResetCanvases();
     }
 
@@ -67,7 +72,7 @@ internal static unsafe class MockHost
     {
         Size = (uint)sizeof(HostApiV1),
         AbiMajor = 1,
-        AbiMinor = 10,
+        AbiMinor = MockHost.AbiMinor,
         Ctx = context,
         Log = &Log,
         QueryCapability = &QueryCapability,
@@ -157,6 +162,12 @@ internal static unsafe class MockHost
 
         call->ReturnCount = 1;
         call->Returns[0] = 0;
+        if (returns.TryGetValue(hash, out ulong[]? canned))
+        {
+            call->ReturnCount = (uint)canned.Length;
+            for (int i = 0; i < canned.Length; i++) call->Returns[i] = canned[i];
+            return;
+        }
         switch (hash)
         {
             case TypedProbe:
@@ -266,9 +277,10 @@ internal static unsafe class MockHost
         CheckCallbacks();
     }
 
-    public static DrawCommand[] Render(float width = 1920, float height = 1080, bool legacy = false)
+    public static DrawCommand[] Render(float width = 1920, float height = 1080, bool legacy = false,
+        BackdropSupport backdrop = BackdropSupport.Available)
     {
-        DrawApiV1 draw = Recorder.Begin(width, height, legacy);
+        DrawApiV1 draw = Recorder.Begin(width, height, legacy, backdrop);
         foreach (var callback in hud.Values)
             callback(&draw);
         CheckCallbacks();
@@ -321,6 +333,12 @@ internal static unsafe class MockHost
         {
             if (!inTick || flags != 0)
                 throw new Exception("Fixture must emit synchronously during a tick");
+            if (Read(name) == "qa.native")
+            {
+                var parts = Read(payload).Split(' ');
+                returns[ulong.Parse(parts[0])] = Array.ConvertAll(parts[1..], ulong.Parse);
+                return;
+            }
             Dispatch(name, payload);
         });
 

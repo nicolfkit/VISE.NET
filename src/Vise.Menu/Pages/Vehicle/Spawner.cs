@@ -13,6 +13,8 @@ internal sealed record SpawnOrder(ulong Model, string Name, string Display)
     internal GarageVehicle? Garage { get; init; }
     // Beside the current vehicle instead of ahead of the player.
     internal bool Beside { get; init; }
+    // A garage copy without its saved tracker parts.
+    internal bool StripTrackers { get; init; }
 }
 
 // Spawn sequencing: create, fit, unlock, seat, then retire the previous spawn.
@@ -32,9 +34,11 @@ internal sealed partial class VehicleArea
         internal readonly NativeHandle Owner = owner;
         internal NativeHandle Vehicle, Previous;
         internal int Wait = -1;
-        internal bool Fitted, Seating, Incomplete;
+        internal bool Fitted, Seating;
         internal double SeatTime;
         internal GarageRestore? Restore;
+        // A clone leaves its source, and the previous spawn, alone.
+        internal bool DirectClone => Order.Garage != null && Order.Beside;
     }
 
     private SpawnStore _spawn = null!;
@@ -42,6 +46,8 @@ internal sealed partial class VehicleArea
     private NativeHandle _lastSpawned;
     private string _lastSpawnedModel = "";
     private readonly Dictionary<NativeHandle, int> _spawnBlips = [];
+    // Presets this session fitted, for vehicles whose applied preset the game no longer reports.
+    private readonly Dictionary<NativeHandle, (ulong Model, uint Preset)> _spawnVersions = [];
     private readonly List<(NativeHandle Vehicle, double Left, bool Trackers, bool Unlock)> _strips = [];
 
     internal bool SpawnByName(string name, string display, CustomPreset? custom = null, uint factory = 0)
@@ -171,17 +177,26 @@ internal sealed partial class VehicleArea
         {
             if (!Fit(pending, vehicle)) return;
             pending.Fitted = true;
-        }
-        if (pending.Restore is { } restore)
-        {
-            if (!StepGarage(vehicle, restore, seconds)) return;
-            pending.Restore = null;
-            Finish(pending, ped, restore.Failed);
-            return;
+            // Let the preset settle before the saved parts go on top of it.
+            if (pending.Restore != null && order.Factory != 0)
+            {
+                pending.Wait = 4;
+                return;
+            }
         }
         if (!pending.Seating)
         {
-            Finish(pending, ped, false);
+            if (pending.Restore is { } restore)
+            {
+                if (!StepGarage(vehicle, restore, seconds)) return;
+                if (restore.TrackerBlocked || restore.Unreadable)
+                {
+                    AbortSpawn(restore.TrackerBlocked ? "Garage copy cancelled: tracker still present"
+                        : "Garage copy cancelled: could not verify installed parts");
+                    return;
+                }
+            }
+            Finish(pending, ped);
             return;
         }
         pending.SeatTime += seconds;
@@ -193,26 +208,44 @@ internal sealed partial class VehicleArea
         else if (pending.SeatTime >= 2) EndSpawn(Done("Spawned ", pending));
     }
 
-    private static string Done(string prefix, PendingSpawn pending) => prefix + pending.Order.Display +
-        (pending.Incomplete ? " (some customization could not be restored)" : "");
+    private static string Done(string prefix, PendingSpawn pending)
+    {
+        string message = prefix + pending.Order.Display;
+        if (pending.Restore is not { Failed: true } copy) return message;
+        if (copy.Missing.Count > 0 || copy.Extra > 0)
+            return message + $" (missing: {copy.Missing.Count}, extra: {copy.Extra})";
+        return message + (copy.PresetMismatch ? " (preset or kit not confirmed)" : " (check plate or stance)");
+    }
 
     // Preset, trackers, lock and condition. False when the spawn was abandoned.
     private bool Fit(PendingSpawn pending, NativeHandle vehicle)
     {
         var order = pending.Order;
+        if (order.Garage is { } wanted)
+        {
+            if (Context.Call(GET_ENTITY_MODEL, vehicle).Low != wanted.Model)
+            {
+                Delete(vehicle);
+                EndSpawn("Garage copy cancelled: wrong vehicle model");
+                return false;
+            }
+            // Some plate shaders only accept text at creation. It is checked again after the parts.
+            if (wanted.PlateText.Length > 0) _menu.Calls.SetPlate(vehicle, wanted.PlateText);
+        }
         if (order.Factory != 0 && !ApplyKit(vehicle, order.Factory))
         {
             Delete(vehicle);
             EndSpawn("Could not apply vehicle preset: " + order.Display);
             return false;
         }
-        if (_spawn.Trackers) _menu.Calls.RemoveTrackers(vehicle);
-        if (_spawn.Unlock) Unlock(vehicle);
         if (order.Garage is { } saved)
         {
-            pending.Restore = BeginGarage(vehicle, saved);
+            pending.Restore = new(saved, order.StripTrackers);
+            if (_spawn.Unlock) Unlock(vehicle);
             return true;
         }
+        if (_spawn.Trackers) _menu.Calls.RemoveTrackers(vehicle);
+        if (_spawn.Unlock) Unlock(vehicle);
         if (!_spawn.Upgraded) return true;
         if (order.Factory == 0) Repair(vehicle);
         else
@@ -231,11 +264,15 @@ internal sealed partial class VehicleArea
         return true;
     }
 
-    private void Finish(PendingSpawn pending, NativeHandle ped, bool customizationFailed)
+    private void Finish(PendingSpawn pending, NativeHandle ped)
     {
         var order = pending.Order;
         var vehicle = pending.Vehicle;
-        pending.Incomplete = customizationFailed;
+        var restore = pending.Restore;
+        bool trackers = restore?.StripTrackers ?? _spawn.Trackers;
+        // Do not move the player out of the original into a partial copy.
+        bool inside = _spawn.Inside && restore is not { Partial: true };
+        if (restore != null && trackers) _menu.Calls.RemoveTrackers(vehicle);
         if (_spawn.God)
         {
             Godmode(vehicle, true);
@@ -244,22 +281,26 @@ internal sealed partial class VehicleArea
         if (order.Custom is { } custom) ApplyCustom(vehicle, custom);
         _lastSpawnedModel = order.Name;
         _spawn.Record(order.Name, order.Display, order.Factory);
-        if (_spawn.Inside)
+        foreach (var gone in _spawnVersions.Keys.Where(v => v == vehicle || !_menu.Exists(v)).ToList())
+            _spawnVersions.Remove(gone);
+        if (order.Factory != 0) _spawnVersions[vehicle] = (order.Model, order.Factory);
+        if (inside)
         {
             Context.Call(TASK_WARP_PED_INTO_VEHICLE, ped, vehicle, -1);
             Context.Call(SET_VEHICLE_ENGINE_ON, vehicle, true, true, false);
         }
-        if (_spawn.DeletePrevious) pending.Previous = _lastSpawned;
+        if (_spawn.DeletePrevious && !pending.DirectClone && restore is not { Failed: true })
+            pending.Previous = _lastSpawned;
         _lastSpawned = vehicle;
-        if (_spawn.Trackers || _spawn.Unlock)
+        if (trackers || _spawn.Unlock)
         {
             // The game can fit a tracker or lock the doors shortly after creation.
-            _strips.Add((vehicle, 1, _spawn.Trackers, _spawn.Unlock));
-            _strips.Add((vehicle, 3, _spawn.Trackers, _spawn.Unlock));
+            _strips.Add((vehicle, 1, trackers, _spawn.Unlock));
+            _strips.Add((vehicle, 3, trackers, _spawn.Unlock));
         }
         TagVehicle(vehicle);
         // The warp takes a while. Only retire the old car once the new seat is confirmed.
-        if (_spawn.Inside)
+        if (inside)
         {
             pending.Seating = true;
             return;

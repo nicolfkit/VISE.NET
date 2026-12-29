@@ -171,7 +171,7 @@ internal sealed partial class VehicleArea : IMenuArea
                 _menu.Toast(seat == -1 ? "Swapped to Driver seat" : "Swapped to Passenger seat");
             }, "SWAP");
         if (_menu.Calls.Available)
-            Act(page, "Clone Current Vehicle", "Spawns another of your current vehicle beside it.", CloneCurrent, "CLONE");
+            Act(page, "Clone Current Vehicle", "Copy this vehicle beside you using its installed parts, paint, plate and lights.", CloneCurrent, "CLONE");
 
         page.Section("SPAWNER & GARAGE");
         if (_menu.Calls.Available) SpawnRows(page);
@@ -400,7 +400,8 @@ internal sealed partial class VehicleArea : IMenuArea
         _noShuffle || _autoClean || _autoFlip || _noGravity || _hornBoost || _autoDrive || _rainbow || _invisible ||
         _infiniteFuel || _burnout || _godVehicle.IsValid || _gravityVehicle.IsValid || _fuelVehicle.IsValid ||
         _burnoutVehicle.IsValid || _invisibleVehicle.IsValid || _seatbeltPed.IsValid || _shufflePed.IsValid ||
-        _nitrousVehicle.IsValid || _driveVehicle.IsValid || HandlingActive || _hazardVehicle.IsValid;
+        _nitrousVehicle.IsValid || _driveVehicle.IsValid || HandlingActive || _garageTuning.Count > 0 ||
+        _hazardVehicle.IsValid;
 
     public void Tick(double seconds)
     {
@@ -418,6 +419,8 @@ internal sealed partial class VehicleArea : IMenuArea
         }
         if (_noShuffle && Context.Call(SET_PED_CONFIG_FLAG, ped, 51, true).Ok) _shufflePed = ped;
         TickHazards(vehicle, seconds);
+        ForgetGoneGarageVehicles();
+        SelectGarageHandling(vehicle);
         TickHandling(vehicle, seconds);
         if (vehicle.IsValid) TickVehicle(vehicle, seconds);
     }

@@ -28,7 +28,8 @@ internal readonly record struct Stance(int FrontHeightMm, int RearHeightMm, floa
 // APPLY_OUTFIT_REQUEST_TO_PED, then RELEASE_OUTFIT_COLLECTION(Collection).
 internal readonly record struct OutfitStrip(bool PedIsProtagonist, bool RequestPending, bool KnockedProps, uint Removed,
     uint Collection, ulong RequestLow, uint RequestHigh);
-internal sealed record VehicleModList(uint[] Mods, uint PlateStyle);
+// Kit and Preset are the game's applied factory state, 0 when it reports none.
+internal sealed record VehicleModList(uint[] Mods, uint PlateStyle, uint Kit = 0, uint Preset = 0);
 internal readonly record struct VehiclePreset(uint Preset, uint MakeItem);
 internal readonly record struct LoadedModel(ulong Hash, string Label, bool Known);
 

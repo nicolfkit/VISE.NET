@@ -1,4 +1,4 @@
-# VISE.NET 0.4.0: writing mods (reference for language models)
+# VISE.NET 0.5.0: writing mods (reference for language models)
 
 This file is generated and complete: it lists every type and member a mod can use.
 If something is not here, it does not exist. Do not invent APIs, natives or hashes,
@@ -26,7 +26,7 @@ GitHub releases (not nuget.org): put the `.nupkg` in a folder and run
     <EnableDynamicLoading>true</EnableDynamicLoading>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="VISE.NET" Version="0.4.0" />
+    <PackageReference Include="VISE.NET" Version="0.5.0" />
   </ItemGroup>
 </Project>
 ```
@@ -66,7 +66,7 @@ enums, `KeyBind`, `SettingColor`. Others are read-only. `[SettingRange]` clamps 
   show. Design surface 1920x1080. Text, rectangles, gradients, lines and RGBA canvases only.
   Needs the `overlay_draw` capability.
 - Menus: `Context.TryCaptureInput(toggleKey)` on a tick, draw only while `Context.HasInputCapture`,
-  `Context.ReleaseInput()` to close. There is no built-in widget toolkit: draw your own.
+  `Context.ReleaseInput()` to close. `lockGameControls: false` captures keys but leaves game controls on. There is no built-in widget toolkit: draw your own.
 
 ## Events and capabilities
 
@@ -413,6 +413,20 @@ namespace Vise;
 
 public enum TextAlign { Left, Center, Right }
 public enum TextWeight { Regular, Semibold, Bold }
+/// <summary>Game artwork available through <see cref="HudFrame.GameBackdrop"/>.</summary>
+public enum BackdropPreset
+{
+    /// <summary>Settings screen plum gradient with three palms.</summary>
+    Settings = 0,
+    /// <summary>Alert screen palm silhouette.</summary>
+    AlertPalms = 1,
+    /// <summary>Barbed wire fence silhouette.</summary>
+    Fence = 2,
+    /// <summary>Pool float silhouette.</summary>
+    Pool = 3,
+    /// <summary>Flamingo silhouettes.</summary>
+    Flamingos = 4
+}
 /// <summary>Tick-side draw list. Coordinates use a 1920x1080 design surface, scaled to fit the viewport.</summary>
 public sealed class HudFrame
 {
@@ -420,6 +434,11 @@ public sealed class HudFrame
     public void Gradient(float x, float y, float width, float height, SettingColor left, SettingColor right);
     /// <summary>Draw a snapshot of a canvas, optionally multiplying its RGBA by a tint.</summary>
     public void Canvas(HudCanvas canvas, float x, float y, float width, float height, SettingColor? tint = null);
+    /// <summary>Queue game artwork to cover a rectangle, preserving its aspect ratio and anchoring it at the bottom right.</summary>
+    /// <remarks>Coordinates and the optional RGBA tint work as in <see cref="Canvas"/>.
+    /// If the host lacks ABI 1.11 backdrop support or cannot draw the artwork during replay,
+    /// the rectangle is filled with <paramref name="fallback"/> when supplied. Otherwise it is left unchanged.</remarks>
+    public void GameBackdrop(float x, float y, float width, float height, BackdropPreset preset = BackdropPreset.Settings, SettingColor? tint = null, SettingColor? fallback = null);
     public void Line(float x, float y, float x2, float y2, SettingColor color, float thickness = 1);
     public void Text(float x, float y, string text, float size, SettingColor color, TextWeight weight = TextWeight.Regular, TextAlign align = TextAlign.Left, float maxWidth = 1920);
 }
@@ -431,6 +450,9 @@ public sealed partial class ViseContext
     public void SubmitHud(HudFrame frame);
     /// <summary>Request exclusive keyboard input and game control suppression. The manager takes priority.</summary>
     public bool TryCaptureInput(KeyBind toggle);
+    /// <summary>Request exclusive keyboard input, optionally leaving the game's controls enabled. The manager takes priority.</summary>
+    /// <remarks>Call it again while owning capture to change <paramref name="lockGameControls"/>.</remarks>
+    public bool TryCaptureInput(KeyBind toggle, bool lockGameControls = true);
     public bool HasInputCapture { get; }
     public void ReleaseInput();
     public bool IsKeyDown(int virtualKey);

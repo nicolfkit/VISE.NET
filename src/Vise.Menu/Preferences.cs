@@ -24,7 +24,7 @@ public sealed class Preferences(bool kerosene)
     public float Scale { get; set; } = 1;
 
     [Setting("Language", Category = "Appearance", Order = 7,
-        Description = "en, de, es, fr, pt-BR, ru, tr, or the name of a file in the menu's locales folder.")]
+        Description = "en, de, es, fr, pt-BR, ru, tr, vi, or the name of a file in the menu's locales folder.")]
     public string Language { get; set; } = "en";
 
     [Setting("Picture Previews", Category = "Appearance", Order = 8,
@@ -48,6 +48,10 @@ public sealed class Preferences(bool kerosene)
 
     [Setting("Toggle Key", Category = "Controls"), SettingOptions("Insert", "F4", "F5", "F8", "F9", "Home")]
     public string ToggleKey { get; set; } = "Insert";
+
+    [Setting("Lock Game Input", Category = "Controls", Order = 2,
+        Description = "Block gameplay controls while the trainer is open. Turn off to move while browsing.")]
+    public bool LockGameInput { get; set; } = true;
 
     [Setting("Waypoint TP Quick Hotkey", Category = "Controls", Order = 1),
      SettingOptions("Off", "F5", "F6", "F7", "F8", "F9", "F10", "F11", "F12",

@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- VISE Menu's sources plus a driver, so tests can hand the menu fake game calls and process memory. -->
+  <PropertyGroup>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Vise/Vise.csproj" Private="false" />
+    <Compile Include="../../src/Vise.Menu/**/*.cs" Exclude="../../src/Vise.Menu/MenuMod.cs;../../src/Vise.Menu/obj/**;../../src/Vise.Menu/bin/**" />
+    <EmbeddedResource Include="../../src/Vise.Menu/Data/*.json" LogicalName="ViseMenu.Data.%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

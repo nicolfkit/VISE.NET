@@ -32,7 +32,7 @@ Pause menu entries, function hooks and native Linux runners are outside the curr
 - A runner with VISE already installed (ABI 1.10 or later in the 1.x series).
 - The .NET 10 x64 runtime. The installer includes it.
 
-VISE.NET has been checked against VISE 1.1.0, whose `vise.h` is identical to the one vendored here. A daily GitHub workflow compares the newest VISE release with `third_party/vise/` and opens an issue when there is something to review. Run `bash tools/check-upstream.sh` to check by hand. The check covers the plugin interface, not new VISE Menu features, which have to be ported separately.
+VISE.NET has been checked against VISE 1.2.0, whose `vise.h` (ABI 1.11) is the one vendored here. It also still loads on VISE 1.1.0; features added in ABI 1.11, such as `HudFrame.GameBackdrop`, fall back there. A daily GitHub workflow compares the newest VISE release with `third_party/vise/` and opens an issue when there is something to review. Run `bash tools/check-upstream.sh` to check by hand. The check covers the plugin interface, not new VISE Menu features, which have to be ported separately.
 
 ## Install
 
@@ -133,7 +133,7 @@ Create a folder called `ClockMod` and save this as `ClockMod.csproj`:
     <EnableDynamicLoading>true</EnableDynamicLoading>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="VISE.NET" Version="0.4.0" />
+    <PackageReference Include="VISE.NET" Version="0.5.0" />
   </ItemGroup>
 </Project>
 ```
@@ -212,7 +212,7 @@ For images, create a `HudCanvas(width, height, rgba, strideBytes)` once and call
 
 Override `OnKeyPressed(KeyBind key, bool repeat)` for raw presses on the tick thread. `key.ToCharacter()` uses the US layout and returns `'\0'` for non-text keys. `Context.IsKeyDown(vk)` reads the last held state sampled at tick start. Both respect input capture.
 
-Call `Context.TryCaptureInput(new KeyBind(0x73))` on a tick to request exclusive keyboard input for an F4 menu. Show it only on success, check `Context.HasInputCapture` each tick and call `Context.ReleaseInput()` when closing. Capture requires keyboard and HUD support. The manager shortcut takes priority. The host requests window capture where available and suppresses game controls once per captured tick with native support. Unloading releases capture.
+Call `Context.TryCaptureInput(new KeyBind(0x73))` on a tick to request exclusive keyboard input for an F4 menu. Show it only on success, check `Context.HasInputCapture` each tick and call `Context.ReleaseInput()` when closing. Pass `lockGameControls: false` to keep the keyboard capture but leave the game's controls enabled; call it again to change that while open. Capture requires keyboard and HUD support. The manager shortcut takes priority. The host requests window capture where available and suppresses game controls once per captured tick with native support. Unloading releases capture.
 
 ## Typed natives
 

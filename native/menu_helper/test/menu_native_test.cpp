@@ -124,7 +124,9 @@ void exercise(const Api& api, bool gated) {
     uint32_t part = 9;
     CHECK(none(api.mod_part(&handle, 5u, &part)));
     CHECK(part == 0u);
-    CHECK(empty(api.vehicle_mods(&handle, values, 4, &part)));
+    uint32_t kit = 7u, preset = 7u;
+    CHECK(empty(api.vehicle_mods(&handle, values, 4, &part, &kit, &preset)));
+    CHECK(part == 0u && kit == 0u && preset == 0u);
     CHECK(empty(api.light_groups(values, 4)));
     CHECK(empty(api.remove_trackers(&handle)));
     vm_vehicle_preset presets[2]{};
@@ -239,6 +241,13 @@ int main(int argc, char** argv) {
     CHECK(api.init(&host) == 0);
     exercise(api, true);
 
+    // VISE 1.0.0 is too old; 1.1.0 and newer pass the host check.
+    phase = "old host";
+    image = {0x6AF783D4u, 0x10000u, 0x0AC00000u, VISE_OK};
+    host.abi_minor = 9;
+    CHECK(api.init(&host) == 0);
+    host.abi_minor = VISE_ABI_MINOR;
+
     // This process's own image is not the game.
     phase = "other executable";
     image = {0x12345678u, reinterpret_cast<uint64_t>(GetModuleHandleA(nullptr)), 0x200000u, VISE_OK};
@@ -255,6 +264,9 @@ int main(int argc, char** argv) {
             VirtualAlloc(nullptr, size, type, type == MEM_RESERVE ? PAGE_NOACCESS : PAGE_READWRITE));
         CHECK(memory != nullptr);
         image = {0x6AF783D4u, reinterpret_cast<uint64_t>(memory), size, VISE_OK};
+        host.abi_minor = 10; // VISE 1.1.0
+        CHECK(api.init(&host) == 1);
+        host.abi_minor = VISE_ABI_MINOR;
         CHECK(api.init(&host) == 1);
         exercise(api, false);
         api.shutdown(1);

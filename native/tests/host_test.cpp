@@ -379,6 +379,8 @@ int wmain(int argc, wchar_t **argv)
         host.size = sizeof(table);
         host.abi_minor = VISE_ABI_MINOR + 1;
     }
+    if (scenario == L"minor10")
+        host.abi_minor = 10; // VISE 1.1.0; every other scenario is 1.2.0 or newer
     vise_plugin_info_v1 info{};
     info.size = sizeof(info);
 
@@ -409,8 +411,11 @@ int wmain(int argc, wchar_t **argv)
     }
 
     if (scenario == L"abi") {
-        host.abi_minor = VISE_ABI_MINOR - 1;
+        host.abi_minor = 9;
         check(init(&host, &info) == VISE_ERR_ABI_MISMATCH, "older host rejected");
+        host.abi_minor = VISE_ABI_MINOR;
+        host.abi_major = VISE_ABI_MAJOR + 1;
+        check(init(&host, &info) == VISE_ERR_ABI_MISMATCH, "other major rejected");
         return g_failures ? 1 : 0;
     }
 
@@ -418,7 +423,7 @@ int wmain(int argc, wchar_t **argv)
     check(guarded([&] { status = init(&host, &info); }), "init did not fault");
 
     const bool success = scenario == L"ok" || scenario == L"hot" || scenario == L"private" ||
-                         scenario == L"empty-private" || scenario == L"real" || scenario == L"large" || scenario == L"reinit" || scenario == L"real-reinit";
+                         scenario == L"empty-private" || scenario == L"real" || scenario == L"large" || scenario == L"minor10" || scenario == L"reinit" || scenario == L"real-reinit";
     const bool stub = scenario != L"real" && scenario != L"real-reinit";
     if (!success) {
         check(status != VISE_OK, "init fails");
@@ -435,6 +440,9 @@ int wmain(int argc, wchar_t **argv)
     }
 
     check(status == VISE_OK, "init succeeds");
+    check(info.abi_major == VISE_ABI_MAJOR && info.abi_minor == 10, "plugin info reports ABI 1.10");
+    check(std::string_view(info.version.data, info.version.len) == VISE_DOTNET_VERSION,
+          "plugin info reports the release version");
     if (stub) {
         check(logged("stub: host_dir="), "stub ran");
         check(logged("r\xc3\xbcnner \xe3\x83\x86\xe3\x82\xb9\xe3\x83\x88\\dotnet\\mods"),
@@ -442,7 +450,7 @@ int wmain(int argc, wchar_t **argv)
         check(logged("caught NullReferenceException"), "managed fault handled under SEH guard");
         check(!logged(".vise-hot\\dotnet"), "runner folder resolved");
         check(logged("table size=" + std::to_string(sizeof(vise_host_api_v1)) +
-                     " minor=" + std::to_string(VISE_ABI_MINOR)),
+                     " minor=" + std::to_string(std::min<int>(host.abi_minor, VISE_ABI_MINOR))),
               "managed sees only the known table");
         check(logged("duplicate subscribe 4"), "duplicate subscription rejected");
     } else {

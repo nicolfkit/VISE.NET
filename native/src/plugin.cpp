@@ -20,6 +20,10 @@ namespace fs = std::filesystem;
 
 namespace {
 
+// VISE 1.1.0 is enough. Not VISE_ABI_MINOR or vise_host_compatible, which follow the newest
+// header: a 1.10 core would refuse, or be refused by, the plugin. Newer slots are gated by size.
+constexpr uint16_t kHostMinor = 10;
+
 const vise_host_api_v1 *g_host = nullptr;
 vise_dotnet_managed_v1 g_managed{};
 
@@ -271,14 +275,14 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1 *host, vise_plugin_info_v1 *info)
 {
     if (!host || !info)
         return VISE_ERR_INVALID_ARG;
-    if (!vise_host_compatible(host))
+    if (host->size < sizeof(*host) || host->abi_major != VISE_ABI_MAJOR || host->abi_minor < kHostMinor)
         return VISE_ERR_ABI_MISMATCH;
 
     info->size = sizeof(*info);
     info->abi_major = VISE_ABI_MAJOR;
-    info->abi_minor = VISE_ABI_MINOR;
+    info->abi_minor = kHostMinor;
     info->name = literal("VISE.NET");
-    info->version = literal("0.1.0");
+    info->version = literal(VISE_DOTNET_VERSION);
     info->author = literal("VISE.NET");
 
     g_host = host;

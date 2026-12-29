@@ -13,7 +13,7 @@
 extern "C" {
 #endif
 
-#define VM_ABI_VERSION 2
+#define VM_ABI_VERSION 3
 #ifdef VM_BUILDING
 #define VM_API __declspec(dllexport)
 #else
@@ -114,7 +114,9 @@ VM_API int32_t vm_read_plate(const vm_handle *vehicle, char *text, int32_t capac
 /* text is NUL-terminated; applied receives the sanitized text actually written. */
 VM_API int32_t vm_set_plate(const vm_handle *vehicle, const char *text, char *applied, int32_t capacity);
 VM_API int32_t vm_mod_part(const vm_handle *vehicle, uint32_t category, uint32_t *part);
-VM_API int32_t vm_vehicle_mods(const vm_handle *vehicle, uint32_t *mods, int32_t capacity, uint32_t *plate_style);
+/* kit and preset are the game's applied factory state, 0 when it has none. */
+VM_API int32_t vm_vehicle_mods(const vm_handle *vehicle, uint32_t *mods, int32_t capacity, uint32_t *plate_style,
+                               uint32_t *kit, uint32_t *preset);
 VM_API int32_t vm_light_groups(uint32_t *groups, int32_t capacity);
 /* Removes trackers, then clears theft and alarm state. Returns how many were detected. */
 VM_API int32_t vm_remove_trackers(const vm_handle *vehicle);

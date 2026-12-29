@@ -92,7 +92,7 @@ internal sealed partial class VehicleArea
         else page.Submenu("Favorite Vehicles (0)", "Star vehicles to pin them here.", "veh_favorites");
         page.Submenu($"Recently Spawned Vehicles ({_spawn.Recent.Count})", "The last vehicles you spawned.", "veh_recent");
         page.Submenu("Quick Search & Filter", "Filter the catalog by first letter, make and type.", "veh_search");
-        page.Submenu($"Factory Versions ({Catalogs.FactoryVersions.Count})",
+        page.Submenu($"Factory Versions ({Catalogs.FactoryVersions.Count + 1})",
             "Factory presets grouped by model.", "veh_versions");
         page.Submenu($"Standout & Named Variants ({Catalogs.VehicleVariants.Count})",
             "Named story and standout builds.", "veh_standout_variants");
@@ -198,7 +198,8 @@ internal sealed partial class VehicleArea
         page.Action("Find Vehicle", "Search the models that have factory versions.", _menu.Search);
         foreach (var model in Catalogs.FactoryModels)
         {
-            page.Submenu($"{model.Display} ({model.Count})", "Factory presets of " + model.Model + ".",
+            int count = model.Count + (model.Model == "gauntlet4" ? 1 : 0);
+            page.Submenu($"{model.Display} ({count})", "Factory presets of " + model.Model + ".",
                 "veh_versions_" + model.Model);
             page.Show(Picture.Vehicle(VehicleModels.Hash(model.Model)));
         }
@@ -211,7 +212,12 @@ internal sealed partial class VehicleArea
             if (model.Model != name) continue;
             page.Action("Filter Versions", "Search this model's factory versions.", _menu.Search);
             SpawnRow(page, model.Model, model.Display);
-            page.Section($"VERSIONS ({model.Count})");
+            var rope = Catalogs.DevilsRope;
+            bool hasRope = model.Model == "gauntlet4";
+            page.Section($"VERSIONS ({model.Count + (hasRope ? 1 : 0)})");
+            if (hasRope)
+                SpawnRow(page, model.Model, rope.Display, rope.Preset,
+                    "Spawn this factory preset. The picture shows the base model.");
             for (int i = model.First; i < model.First + model.Count; i++)
             {
                 var version = Catalogs.FactoryVersions[i];
@@ -409,12 +415,5 @@ internal sealed partial class VehicleArea
             "veh_spawner");
         page.Submenu("Recently Spawned Vehicles", "The last vehicles you spawned.", "veh_recent");
         page.Submenu("Spawn Options", "Seating, cleanup, unlock, trackers, godmode and blips.", "veh_spawn_opts");
-    }
-
-    private void CloneCurrent(NativeHandle vehicle)
-    {
-        ulong model = Context.Call(GET_ENTITY_MODEL, vehicle).Low;
-        var entry = VehicleModels.Find(model);
-        BeginSpawn(new(model, entry?.Model ?? $"0x{model:x16}", entry?.Display ?? "vehicle clone") { Beside = true });
     }
 }

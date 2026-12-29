@@ -56,6 +56,8 @@ internal sealed partial class ShellArea
             "Highlight a row and press Ctrl+K to bind it.", "settings_key_bindings");
 
         page.Section("HUD, GAMEPAD & FEEDBACK");
+        page.Toggle("Lock Game Input", "Block gameplay controls while the trainer is open. Turn off to move while browsing.",
+            () => s.LockGameInput, v => s.LockGameInput = v);
         page.Toggle("Live Telemetry HUD", "Shows a compact corner HUD bar with XYZ coords, clock, wanted stars, and tick rate.",
             () => _telemetry, v =>
             {

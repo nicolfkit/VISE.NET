@@ -66,7 +66,7 @@ enums, `KeyBind`, `SettingColor`. Others are read-only. `[SettingRange]` clamps 
   show. Design surface 1920x1080. Text, rectangles, gradients, lines and RGBA canvases only.
   Needs the `overlay_draw` capability.
 - Menus: `Context.TryCaptureInput(toggleKey)` on a tick, draw only while `Context.HasInputCapture`,
-  `Context.ReleaseInput()` to close. There is no built-in widget toolkit: draw your own.
+  `Context.ReleaseInput()` to close. `lockGameControls: false` captures keys but leaves game controls on. There is no built-in widget toolkit: draw your own.
 
 ## Events and capabilities
 

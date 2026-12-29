@@ -8,7 +8,7 @@ namespace ViseMenu.Framework;
 internal sealed class Translator(ViseContext context)
 {
     internal const string English = "en";
-    private static readonly string[] BuiltIn = ["de", "es", "fr", "pt-BR", "ru", "tr"];
+    private static readonly string[] BuiltIn = ["de", "es", "fr", "pt-BR", "ru", "tr", "vi"];
     private const long MaxFileBytes = 4 * 1024 * 1024;
     private const int MaxCached = 4096;
 

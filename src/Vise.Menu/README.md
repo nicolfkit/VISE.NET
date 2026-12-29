@@ -35,13 +35,20 @@ internal sealed class Example : IMenuArea
 - Keep the lease from `Assets.Request(AssetKind.Model, hash)` across ticks. Poll `State` and dispose it when finished. Animation dictionaries and particle assets use `Animation` and `Particle`.
 - `Tasks.Spawn(new SpawnRequest(kind, model, point))` returns a job. Poll `State`, consume `Entity` on completion, and dispose to cancel. Spawning currently reports `Unavailable`. `Tasks.Sequence(ped, p => Context.Call(..., p, ...))` records native steps synchronously using the supplied placeholder ped.
 
+While the menu is open the player has no control of the character (`SET_PLAYER_CONTROL`), so a controller cannot
+drive or shoot through it. The D-pad navigates. Control returns when the menu closes or the mod unloads.
+Turn off `Settings > Lock Game Input` to keep the game's controls enabled while browsing; the keyboard stays with
+the menu. `lock_game_input = true|false` under `[vise]` in `vise.ini` overrides the saved setting.
+The garage file is upstream's schema 2; schema 1 is read. Nothing here has been tested in the game.
+
 Regenerate `Data.Catalogs` and `Natives` with `python3 src/Vise.Menu/tools/convert.py`. Build with `dotnet build src/Vise.Menu -c Release -warnaserror`. Record gaps in [parity](PARITY.md) and retain [credits](NOTICES.md).
 
 ## Translations and picture previews
 
-`Settings > Language` picks a built-in pack (de, es, fr, pt-BR, ru, tr). A `<config>/locales/<code>.json`
+`Settings > Language` picks a built-in pack (de, es, fr, pt-BR, ru, tr, vi). A `<config>/locales/<code>.json`
 file of `"English text": "translation"` pairs adds to or replaces a pack (`_name` is its display name);
-`Reload Locale Files` reads them again. Regenerate the built-in packs with `tools/gen_i18n.py`.
+`Reload Locale Files` reads them again. Regenerate the built-in packs with `tools/gen_i18n.py`. The HUD
+font has no CJK or Hangul glyphs, so upstream's Chinese and Korean packs are not shipped.
 
 `Row.Picture` (set with `page.Show(Picture.Vehicle(model))`, `Animal`, `Object`, `InventoryIcon`,
 `Clothing` or `Paint`) shows a card beside the menu for the selected row. Textures are read from the

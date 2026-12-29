@@ -9,10 +9,11 @@ add_custom_target(vise-host-stub ALL
 add_executable(host_test host_test.cpp)
 target_include_directories(host_test PRIVATE ${vise_includes})
 vise_strict(host_test)
+target_compile_definitions(host_test PRIVATE VISE_DOTNET_VERSION="${VISE_DOTNET_VERSION}")
 add_dependencies(host_test vise-dotnet vise-host-stub)
 
 foreach(scenario ok hot private empty-private missing-host no-runtime bad-config managed-fail
-        managed-fail-subscribed large reinit abi)
+        managed-fail-subscribed large minor10 reinit abi)
     add_test(NAME host.${scenario}
         COMMAND host_test "$<TARGET_FILE:vise-dotnet>" "${stub_out}"
                 "${CMAKE_CURRENT_BINARY_DIR}/run" ${scenario})

@@ -5,6 +5,15 @@ if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "vise-dotnet.asi is Windows x64 only for now")
 endif()
 
+# The one <Version> of the managed build, for the plugin info too.
+set(version_file "${CMAKE_CURRENT_SOURCE_DIR}/../Directory.Build.props")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${version_file}")
+file(STRINGS "${version_file}" version_line REGEX "<Version>[^<]+</Version>")
+if(NOT version_line MATCHES "<Version>([^<\"]+)</Version>")
+    message(FATAL_ERROR "no <Version> in ${version_file}")
+endif()
+set(VISE_DOTNET_VERSION "${CMAKE_MATCH_1}")
+
 # libnethost.lib ships a release static-CRT build; the plugin also must not
 # depend on the VC++ redistributable.
 set(CMAKE_MSVC_RUNTIME_LIBRARY MultiThreaded)
@@ -38,6 +47,7 @@ function(vise_strict target)
 endfunction()
 
 add_library(vise-dotnet MODULE src/plugin.cpp src/events.cpp)
+target_compile_definitions(vise-dotnet PRIVATE VISE_DOTNET_VERSION="${VISE_DOTNET_VERSION}")
 set_target_properties(vise-dotnet PROPERTIES PREFIX "" SUFFIX ".asi")
 target_include_directories(vise-dotnet PRIVATE ${vise_includes})
 target_include_directories(vise-dotnet SYSTEM PRIVATE "${VISE_DOTNET_HOST_PACK_DIR}")

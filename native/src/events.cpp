@@ -213,7 +213,8 @@ vise_status_t attach(const vise_host_api_v1 *host)
     // managed code without passing through here.
     g_table = *host;
     g_table.size = sizeof(g_table);
-    g_table.abi_minor = VISE_ABI_MINOR;
+    // Never more than the host offers, nor more than this header knows.
+    g_table.abi_minor = std::min<uint16_t>(host->abi_minor, VISE_ABI_MINOR);
     if (host->subscribe_event && host->unsubscribe_event) {
         g_table.subscribe_event = &subscribe;
         g_table.unsubscribe_event = &unsubscribe;

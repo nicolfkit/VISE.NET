@@ -257,9 +257,12 @@ internal sealed class Training : IMenuArea
         {
             var c = _characters[who];
             bool found = (located & 1 << who) != 0;
+            // The record can change between the poll and this read: stale values are never shown as ready.
+            TrainingVm.Record record = default;
+            found = found && _vm.Read(who, out record);
             rebuild |= c.Ready != found;
             c.Ready = found;
-            if (found && _vm.Read(who, out var record))
+            if (found)
                 for (int skill = 0; skill < 3; ++skill)
                 {
                     var current = record.Get(skill);

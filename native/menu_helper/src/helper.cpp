@@ -114,6 +114,10 @@ void drop(uint64_t ticket) {
     }
 }
 
+// VISE 1.1.0. Not VISE_ABI_MINOR or vise_host_compatible: those follow the newest header
+// and would refuse that core (contract/abi-1.11.md).
+constexpr uint16_t kMinHostMinor = 10;
+
 void restore_stance() {
     State& s = state();
     if (s.stance.has_binding()) {
@@ -134,7 +138,7 @@ int32_t vm_init(const vise_host_api_v1* host) {
         s.bound = false;
         s.inv.bind(nullptr);
         if (!host || host->size < offsetof(vise_host_api_v1, target_image) + sizeof(host->target_image) ||
-            host->abi_major != VISE_ABI_MAJOR || !host->target_image) {
+            host->abi_major != VISE_ABI_MAJOR || host->abi_minor < kMinHostMinor || !host->target_image) {
             return 0;
         }
         vise_target_image_info_v1 image{};
@@ -434,13 +438,19 @@ int32_t vm_mod_part(const vm_handle* vehicle, uint32_t category, uint32_t* part)
     });
 }
 
-int32_t vm_vehicle_mods(const vm_handle* vehicle, uint32_t* mods, int32_t capacity, uint32_t* plate_style) {
+int32_t vm_vehicle_mods(const vm_handle* vehicle, uint32_t* mods, int32_t capacity, uint32_t* plate_style,
+                        uint32_t* kit, uint32_t* preset) {
     if (plate_style) *plate_style = 0;
+    if (kit) *kit = 0;
+    if (preset) *preset = 0;
     return guarded<int32_t>(-1, [&] {
         std::vector<uint32_t> installed;
         uint32_t style = 0;
-        if (!scarlett::read_vehicle_mods(handle(vehicle), installed, style)) return -1;
+        vise_menu::VehicleFactoryState factory{};
+        if (!scarlett::read_vehicle_mods(handle(vehicle), installed, style, &factory)) return -1;
         if (plate_style) *plate_style = style;
+        if (kit) *kit = factory.kit;
+        if (preset) *preset = factory.preset;
         return copy_out(installed, mods, capacity);
     });
 }

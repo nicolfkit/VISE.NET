@@ -117,6 +117,11 @@ int32_t VISE_CALL draw_canvas(void *, uint32_t id, float, float, float, float, f
     return g_canvases.contains(id);
 }
 void VISE_CALL destroy_canvas(void *, uint32_t id) { g_canvases.erase(id); }
+// No game artwork here, so callers take their fallback.
+int32_t VISE_CALL draw_game_backdrop(void *, uint32_t, float, float, float, float, float, float, float, float)
+{
+    return 0;
+}
 
 // Call on any thread. Like VISE, runs every registered HUD callback.
 Frame render()
@@ -139,6 +144,7 @@ Frame render()
     draw.update_canvas = update_canvas;
     draw.draw_canvas = draw_canvas;
     draw.destroy_canvas = destroy_canvas;
+    draw.draw_game_backdrop = draw_game_backdrop;
     for (const auto &[id, fn, user] : g_huds)
         fn(user, &draw);
     return frame;

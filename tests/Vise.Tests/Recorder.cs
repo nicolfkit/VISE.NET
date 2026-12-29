@@ -6,11 +6,12 @@ using Vise.Interop;
 internal sealed record DrawCommand(string Op, float X, float Y, float W, float H, float[] Rgba,
     string Text = "", float Size = 0, int Weight = 0, int Align = 0, float Rounding = 0,
     float Thickness = 0, float[]? RgbaEnd = null, int Direction = 0, uint CanvasId = 0,
-    int CanvasWidth = 0, int CanvasHeight = 0, int PixelHash = 0);
+    int CanvasWidth = 0, int CanvasHeight = 0, int PixelHash = 0, uint Preset = 0);
 
 internal static unsafe class Recorder
 {
     [ThreadStatic] private static List<DrawCommand>? commands;
+    [ThreadStatic] private static int backdropResult;
     private static readonly void* context = (void*)0x5678;
     private static readonly Dictionary<uint, CanvasSlot> canvases = [];
     private static uint nextCanvas;
@@ -31,7 +32,7 @@ internal static unsafe class Recorder
 
     public static int LiveCanvases => canvases.Count;
 
-    public static DrawApiV1 Begin(float width, float height, bool legacy)
+    public static DrawApiV1 Begin(float width, float height, bool legacy, BackdropSupport backdrop)
     {
         commands = [];
         DrawApiV1 table = new()
@@ -48,7 +49,15 @@ internal static unsafe class Recorder
         };
         if (!legacy)
         {
-            table.Size = (uint)sizeof(DrawApiV1);
+            table.Size = MockHost.AbiMinor == 10
+                ? (uint)Marshal.OffsetOf<DrawApiV1>(nameof(DrawApiV1.DrawGameBackdrop))
+                : (uint)sizeof(DrawApiV1);
+            if (backdrop == BackdropSupport.PartialSlot)
+                table.Size--;
+            // Leave a callable sentinel past a short table to catch an unchecked read.
+            if (backdrop != BackdropSupport.MissingSlot)
+                table.DrawGameBackdrop = &GameBackdrop;
+            backdropResult = backdrop == BackdropSupport.Unavailable ? 0 : 1;
             table.DrawTextPx = &TextPx;
             table.MeasureTextPx = &MeasurePx;
             table.DrawRectGradient = &Gradient;
@@ -81,6 +90,14 @@ internal static unsafe class Recorder
             action(commands);
         }
         catch (Exception ex) { MockHost.RecordFailure(ex); }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static int GameBackdrop(void* ctx, uint preset, float x, float y, float w, float h,
+        float r, float g, float b, float a)
+    {
+        Guard(ctx, list => list.Add(new("backdrop", x, y, w, h, [r, g, b, a], Preset: preset)));
+        return backdropResult;
     }
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]

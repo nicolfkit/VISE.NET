@@ -2,6 +2,9 @@
 # Drive tools/check-upstream.sh against local fake upstream repositories.
 set -euo pipefail
 
+# Keep personal signing helpers, hooks and URL rewrites out of the fake repos.
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SCRIPT="$ROOT/tools/check-upstream.sh"
 CHECKED="$(sed -n 's/^checked=//p' "$ROOT/third_party/vise/UPSTREAM" | tail -1)"

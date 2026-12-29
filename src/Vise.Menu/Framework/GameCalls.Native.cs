@@ -11,7 +11,7 @@ namespace ViseMenu.Framework;
 internal sealed unsafe class NativeGameCalls : GameCalls
 {
     private const string FileName = "vise-menu-native.dll";
-    private const int AbiVersion = 2, TextBytes = 64;
+    private const int AbiVersion = 3, TextBytes = 64;
 
     [StructLayout(LayoutKind.Sequential)]
     private struct Spawn
@@ -75,7 +75,7 @@ internal sealed unsafe class NativeGameCalls : GameCalls
         internal delegate* unmanaged[Cdecl]<NativeHandle*, byte*, int, int> ReadPlate;
         internal delegate* unmanaged[Cdecl]<NativeHandle*, byte*, byte*, int, int> SetPlate;
         internal delegate* unmanaged[Cdecl]<NativeHandle*, uint, uint*, int> ModPart;
-        internal delegate* unmanaged[Cdecl]<NativeHandle*, uint*, int, uint*, int> VehicleMods;
+        internal delegate* unmanaged[Cdecl]<NativeHandle*, uint*, int, uint*, uint*, uint*, int> VehicleMods;
         internal delegate* unmanaged[Cdecl]<uint*, int, int> LightGroups;
         internal delegate* unmanaged[Cdecl]<NativeHandle*, int> RemoveTrackers;
         internal delegate* unmanaged[Cdecl]<NativeHandle*, VehiclePreset*, int, int> VehiclePresets;
@@ -168,7 +168,7 @@ internal sealed unsafe class NativeGameCalls : GameCalls
         _f.ReadPlate = (delegate* unmanaged[Cdecl]<NativeHandle*, byte*, int, int>)E("read_plate");
         _f.SetPlate = (delegate* unmanaged[Cdecl]<NativeHandle*, byte*, byte*, int, int>)E("set_plate");
         _f.ModPart = (delegate* unmanaged[Cdecl]<NativeHandle*, uint, uint*, int>)E("mod_part");
-        _f.VehicleMods = (delegate* unmanaged[Cdecl]<NativeHandle*, uint*, int, uint*, int>)E("vehicle_mods");
+        _f.VehicleMods = (delegate* unmanaged[Cdecl]<NativeHandle*, uint*, int, uint*, uint*, uint*, int>)E("vehicle_mods");
         _f.LightGroups = (delegate* unmanaged[Cdecl]<uint*, int, int>)E("light_groups");
         _f.RemoveTrackers = (delegate* unmanaged[Cdecl]<NativeHandle*, int>)E("remove_trackers");
         _f.VehiclePresets = (delegate* unmanaged[Cdecl]<NativeHandle*, VehiclePreset*, int, int>)E("vehicle_presets");
@@ -371,9 +371,9 @@ internal sealed unsafe class NativeGameCalls : GameCalls
     {
         if (!Ready) return null;
         uint* data = stackalloc uint[256];
-        uint style = 0;
-        int count = _f.VehicleMods(&vehicle, data, 256, &style);
-        return Copy(data, count) is { } mods ? new(mods, style) : null;
+        uint style = 0, kit = 0, preset = 0;
+        int count = _f.VehicleMods(&vehicle, data, 256, &style, &kit, &preset);
+        return Copy(data, count) is { } mods ? new(mods, style, kit, preset) : null;
     }
 
     public uint[]? LightGroups()

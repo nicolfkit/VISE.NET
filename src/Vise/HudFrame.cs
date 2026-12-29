@@ -3,10 +3,26 @@ namespace Vise;
 public enum TextAlign { Left, Center, Right }
 public enum TextWeight { Regular, Semibold, Bold }
 
-internal enum Primitive { Rect, Gradient, Line, Text, Canvas }
+/// <summary>Game artwork available through <see cref="HudFrame.GameBackdrop"/>.</summary>
+public enum BackdropPreset
+{
+    /// <summary>Settings screen plum gradient with three palms.</summary>
+    Settings = 0,
+    /// <summary>Alert screen palm silhouette.</summary>
+    AlertPalms = 1,
+    /// <summary>Barbed wire fence silhouette.</summary>
+    Fence = 2,
+    /// <summary>Pool float silhouette.</summary>
+    Pool = 3,
+    /// <summary>Flamingo silhouettes.</summary>
+    Flamingos = 4
+}
+
+internal enum Primitive { Rect, Gradient, Line, Text, Canvas, GameBackdrop }
 internal readonly record struct HudCommand(Primitive Kind, float X, float Y, float W, float H,
     SettingColor Color, SettingColor End = default, float Size = 0, string? Text = null,
-    TextWeight Weight = default, TextAlign Align = default, CanvasImage? Image = null);
+    TextWeight Weight = default, TextAlign Align = default, CanvasImage? Image = null,
+    BackdropPreset Preset = default, SettingColor? Fallback = null);
 
 /// <summary>Tick-side draw list. Coordinates use a 1920x1080 design surface, scaled to fit the viewport.</summary>
 public sealed class HudFrame
@@ -24,6 +40,15 @@ public sealed class HudFrame
     public void Canvas(HudCanvas canvas, float x, float y, float width, float height, SettingColor? tint = null) =>
         _commands.Add(new(Primitive.Canvas, x, y, width, height, tint ?? new(255, 255, 255), Image: canvas.Image));
 
+    /// <summary>Queue game artwork to cover a rectangle, preserving its aspect ratio and anchoring it at the bottom right.</summary>
+    /// <remarks>Coordinates and the optional RGBA tint work as in <see cref="Canvas"/>.
+    /// If the host lacks ABI 1.11 backdrop support or cannot draw the artwork during replay,
+    /// the rectangle is filled with <paramref name="fallback"/> when supplied. Otherwise it is left unchanged.</remarks>
+    public void GameBackdrop(float x, float y, float width, float height,
+        BackdropPreset preset = BackdropPreset.Settings, SettingColor? tint = null, SettingColor? fallback = null) =>
+        _commands.Add(new(Primitive.GameBackdrop, x, y, width, height, tint ?? new(255, 255, 255),
+            Preset: preset, Fallback: fallback));
+
     public void Line(float x, float y, float x2, float y2, SettingColor color, float thickness = 1) =>
         _commands.Add(new(Primitive.Line, x, y, x2, y2, color, Size: thickness));
 
@@ -34,7 +59,7 @@ public sealed class HudFrame
 
 internal interface IModInput
 {
-    bool Capture(ViseContext owner, KeyBind toggle);
+    bool Capture(ViseContext owner, KeyBind toggle, bool lockGameControls);
     void Release(ViseContext owner);
     bool Owns(ViseContext owner);
     bool Held(ViseContext owner, int key);
@@ -57,8 +82,12 @@ public sealed partial class ViseContext
     }
 
     /// <summary>Request exclusive keyboard input and game control suppression. The manager takes priority.</summary>
-    public bool TryCaptureInput(KeyBind toggle) =>
-        s_scriptContext == this && !_disabled && _input?.Capture(this, toggle) == true;
+    public bool TryCaptureInput(KeyBind toggle) => TryCaptureInput(toggle, true);
+
+    /// <summary>Request exclusive keyboard input, optionally leaving the game's controls enabled. The manager takes priority.</summary>
+    /// <remarks>Call it again while owning capture to change <paramref name="lockGameControls"/>.</remarks>
+    public bool TryCaptureInput(KeyBind toggle, bool lockGameControls = true) =>
+        s_scriptContext == this && !_disabled && _input?.Capture(this, toggle, lockGameControls) == true;
 
     public bool HasInputCapture => s_scriptContext == this && _input?.Owns(this) == true;
 

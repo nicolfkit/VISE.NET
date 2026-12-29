@@ -1,4 +1,4 @@
-# VISE v1.1.0 built-in natives: name, hash, signature. From upstream (MIT, see LICENSE).
+# VISE v1.2.0 built-in natives: name, hash, signature. From upstream (MIT, see LICENSE).
 VISE::_ADD_CASH	0x5649534543415331	VISE::_ADD_CASH(pathset, delta) -> new balance (or -1 when unavailable).
 VISE::_ADD_TEXT_MESSAGE	0x5649534554584D31	VISE::_ADD_TEXT_MESSAGE(message_hash) -> bool.
 VISE::_BANK_CREDIT	0x56495345424B4352	VISE::_BANK_CREDIT(amount) -> credited amount (0 when full, -1 on error).

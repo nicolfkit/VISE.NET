@@ -20,6 +20,9 @@ internal readonly unsafe ref struct Hud(DrawApiV1* draw, float scale, float left
     private static readonly uint BaseSize = (uint)Marshal.OffsetOf<DrawApiV1>(nameof(DrawApiV1.MeasureText));
     private static readonly uint MeasureSize = (uint)Marshal.OffsetOf<DrawApiV1>(nameof(DrawApiV1.DrawTextPx));
     private static readonly uint PixelsSize = (uint)Marshal.OffsetOf<DrawApiV1>(nameof(DrawApiV1.DrawRectGradient));
+    // The ABI 1.10 table ends after DestroyCanvas, just before the optional 1.11 slot.
+    internal static readonly uint CanvasSize = (uint)Marshal.OffsetOf<DrawApiV1>(nameof(DrawApiV1.DrawGameBackdrop));
+    private static readonly uint BackdropSize = CanvasSize + (uint)sizeof(void*);
     private bool Pixels => draw->Size >= PixelsSize && draw->DrawTextPx != null;
 
     internal static void Draw(DrawApiV1* draw, View? view, HudCommand[][] frames, Canvases canvases)
@@ -52,7 +55,7 @@ internal readonly unsafe ref struct Hud(DrawApiV1* draw, float scale, float left
 
     private void Render(in HudCommand command, Canvases? canvases)
     {
-        var (kind, x, y, w, h, color, end, size, text, weight, align, image) = command;
+        var (kind, x, y, w, h, color, end, size, text, weight, align, image, preset, fallback) = command;
         if (!float.IsFinite(x + y + w + h + size))
             return;
         switch (kind)
@@ -64,6 +67,14 @@ internal readonly unsafe ref struct Hud(DrawApiV1* draw, float scale, float left
                 break;
             case Primitive.Canvas when w > 0 && h > 0 && image != null:
                 canvases?.Draw(draw, image, left + x * scale, top + y * scale, w * scale, h * scale, color);
+                break;
+            case Primitive.GameBackdrop when w > 0 && h > 0:
+                if (draw->Size >= BackdropSize && draw->DrawGameBackdrop != null &&
+                    draw->DrawGameBackdrop(draw->Ctx, (uint)preset, left + x * scale, top + y * scale, w * scale, h * scale,
+                        color.R / 255f, color.G / 255f, color.B / 255f, color.A / 255f) != 0)
+                    break;
+                if (fallback is { } fill)
+                    Rect(x, y, w, h, fill);
                 break;
             case Primitive.Line when draw->DrawLine != null:
                 draw->DrawLine(draw->Ctx, left + x * scale, top + y * scale, left + w * scale, top + h * scale,
@@ -186,7 +197,7 @@ internal readonly unsafe ref struct Hud(DrawApiV1* draw, float scale, float left
 
     private void Gradient(float x, float y, float w, float h, SettingColor a, SettingColor b)
     {
-        if (draw->Size >= sizeof(DrawApiV1) && draw->DrawRectGradient != null)
+        if (draw->Size >= CanvasSize && draw->DrawRectGradient != null)
             draw->DrawRectGradient(draw->Ctx, left + x * scale, top + y * scale, w * scale, h * scale,
                 a.R / 255f, a.G / 255f, a.B / 255f, a.A / 255f, b.R / 255f, b.G / 255f, b.B / 255f, b.A / 255f, 0);
         else

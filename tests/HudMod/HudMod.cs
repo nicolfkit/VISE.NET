@@ -8,6 +8,7 @@ public sealed class HudMod : ViseMod
     private bool _draw = true;
     private bool _capture;
     private int _ticks;
+    private bool? _lock;
 
     public override void OnLoad()
     {
@@ -61,6 +62,8 @@ public sealed class HudMod : ViseMod
             _canvas.Dispose();
             Context.Log("hudmod disposed");
         }
+        else if (key.VirtualKey is 'L' or 'N')
+            _lock = key.VirtualKey == 'L';
         else if (key.VirtualKey == 'C')
             Context.Log(Context.TryCaptureInput(new(0x77)) ? "hudmod captured" : "hudmod capture denied");
     }
@@ -68,6 +71,12 @@ public sealed class HudMod : ViseMod
     public override void OnTick(double dtSeconds)
     {
         _ticks++;
+        // Key callbacks only record the wish: capture is requested on the tick.
+        if (_lock is { } wanted)
+        {
+            _lock = null;
+            Context.Log(Context.TryCaptureInput(new(0x77), wanted) ? $"hudmod lock={wanted}" : "hudmod capture denied");
+        }
         if (Context.HasInputCapture)
             _capture = true;
         else if (_capture)
@@ -81,6 +90,9 @@ public sealed class HudMod : ViseMod
             return;
 
         var frame = new HudFrame();
+        frame.GameBackdrop(10, 20, 30, 40, BackdropPreset.Flamingos,
+            tint: new(5, 6, 7, 8), fallback: new(80, 90, 100, 110));
+        frame.GameBackdrop(60, 70, 80, 90);
         frame.Rect(48, 48, 120, 40, new SettingColor(10, 20, 32, 230), 6);
         frame.Gradient(48, 96, 120, 16, new SettingColor(97, 235, 197), new SettingColor(142, 194, 255));
         frame.Line(48, 120, 168, 120, new SettingColor(255, 255, 255), 2);

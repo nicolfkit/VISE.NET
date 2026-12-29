@@ -19,6 +19,7 @@ internal sealed unsafe class ModManager : IModInput
     private readonly bool[] _held = new bool[256];
     private volatile HudCommand[][] _frames = [];
     private int _aborts;
+    private bool _ownerLocks = true;
     private bool Captured => _open || _owner != null;
     private long _lastTick;
     private volatile View? _view;
@@ -79,13 +80,14 @@ internal sealed unsafe class ModManager : IModInput
             _capture(Captured ? 1 : 0);
     }
 
-    public bool Capture(ViseContext owner, KeyBind toggle)
+    public bool Capture(ViseContext owner, KeyBind toggle, bool lockGameControls)
     {
         lock (_gate)
         {
             if (!MenuAvailable || _open || (_owner != null && _owner != owner))
                 return false;
             _toggle = toggle;
+            _ownerLocks = lockGameControls;
             SetCapture(false, owner);
             return true;
         }
@@ -194,8 +196,9 @@ internal sealed unsafe class ModManager : IModInput
         bool suppress, manager;
         lock (_gate)
         {
-            suppress = Captured;
+            // The manager's own menu always locks; a mod may keep capture without it.
             manager = _open;
+            suppress = manager || (_owner != null && _ownerLocks);
             if (generation == _aborts)
                 _frames = frames?.ToArray() ?? [];
         }

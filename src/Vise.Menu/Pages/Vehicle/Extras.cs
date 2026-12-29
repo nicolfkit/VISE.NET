@@ -118,8 +118,8 @@ internal sealed partial class VehicleArea
     private void RegisterExtras(Page page)
     {
         page.Section("EMERGENCY SIRENS");
-        Switch(page, "Emergency Siren", "Toggles emergency vehicle siren via SET_VEHICLE_SIREN.", () => _siren, v => _siren = v,
-            (vehicle, v) => Context.Call(SET_VEHICLE_SIREN, vehicle, v), "Siren ON", "Siren OFF");
+        Switch(page, "Emergency Siren", "Toggles emergency vehicle siren via _SET_VEHICLE_SPECIAL_LIGHTS.", () => _siren, v => _siren = v,
+            (vehicle, v) => Context.Call(SET_VEHICLE_SPECIAL_LIGHTS, vehicle, v), "Siren ON", "Siren OFF");
         Switch(page, "Mute Siren Audio (Lights Only)",
             "Mutes siren audio while keeping emergency lightbar active via SET_VEHICLE_HAS_MUTED_SIRENS.",
             () => _sirenMuted, v => _sirenMuted = v,

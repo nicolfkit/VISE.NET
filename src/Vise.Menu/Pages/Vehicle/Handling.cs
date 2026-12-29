@@ -45,6 +45,8 @@ internal sealed partial class VehicleArea
     // Reapplied once a second, since the game rebuilds wheels after damage and repairs.
     private void TickStance(NativeHandle vehicle, bool changed, double seconds)
     {
+        // A restored garage vehicle keeps its stance when you get out.
+        if (_stanceVehicle != vehicle && _garageTuning.ContainsKey(_stanceVehicle)) _stanceVehicle = default;
         if (_stanceVehicle.IsValid && (_stanceVehicle != vehicle || !StanceWanted)) ReleaseStance();
         if (!vehicle.IsValid || !StanceWanted) return;
         if (!changed && _stanceVehicle == vehicle && (_stanceTimer += seconds) < 1) return;
@@ -66,6 +68,12 @@ internal sealed partial class VehicleArea
             _ => "Unavailable"
         };
 
+    private static float PowerBonus(float power, float top)
+    {
+        float bonus = power - 1 - Math.Max(0, top * .01f);
+        return power >= 1 ? Math.Max(0, bonus) : Math.Clamp(bonus, -.99f, 4);
+    }
+
     private void ResetHandling()
     {
         _drift = false;
@@ -81,11 +89,12 @@ internal sealed partial class VehicleArea
             "Cleanly restores factory grip, power, top speed, brakes, and captured stock wheel height/camber/track baselines.",
             () =>
             {
+                // First, as leaving a garage vehicle's tuning brings earlier slider values back.
+                ResetGarageHandling();
                 ResetHandling();
                 var vehicle = Current();
                 if (vehicle.IsValid) ReleaseHandling(vehicle);
                 ReleaseStance();
-                ResetGarageHandling();
                 _menu.Toast("Handling reset to stock");
             }, badge: "RESET");
         if (_menu.Calls.Available)
@@ -180,9 +189,14 @@ internal sealed partial class VehicleArea
     private void ReleaseHandling(NativeHandle vehicle)
     {
         if (vehicle != _handlingVehicle) return;
+        // Getting out of a restored garage vehicle leaves its tuning on it.
+        bool keep = _garageTuning.ContainsKey(vehicle) && vehicle != _activeGarage;
         if (_menu.Exists(vehicle))
         {
             StopBraking(vehicle);
+        }
+        if (!keep && _menu.Exists(vehicle))
+        {
             Context.Call(SET_VEHICLE_REDUCE_GRIP, vehicle, false);
             Context.Call(MODIFY_VEHICLE_TOP_SPEED, vehicle, 0f);
             Context.Call(SET_VEHICLE_CHEAT_POWER_INCREASE, vehicle, 0f);
@@ -223,8 +237,7 @@ internal sealed partial class VehicleArea
             power = Math.Max(power, _topSpeed);
             top = Math.Max(top, Math.Min((_topSpeed - 1) * 100, 100));
         }
-        float bonus = power - 1 - Math.Max(0, top * .01f);
-        bonus = power >= 1 ? Math.Max(0, bonus) : Math.Clamp(bonus, -.99f, 4);
+        float bonus = PowerBonus(power, top);
         bool boosted = top > .1f || Math.Abs(bonus) > .0001f;
 
         float forward = 0, brake = 0, throttle = 0;

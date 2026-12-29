@@ -72,12 +72,16 @@ internal static unsafe partial class Program
 
     private sealed class Install : IDisposable
     {
-        private readonly DirectoryInfo root = Directory.CreateTempSubdirectory("vise-qa-");
+        // A runner folder of its own, laid out as installed: dotnet/{host,config,mods}.
+        private readonly DirectoryInfo runner = Directory.CreateTempSubdirectory("vise-qa-");
+        private readonly DirectoryInfo root;
+        public string Runner => runner.FullName;
         public string Mods => Path.Combine(root.FullName, "mods");
         public string Config => Path.Combine(root.FullName, "config");
 
         public Install()
         {
+            root = runner.CreateSubdirectory("dotnet");
             root.CreateSubdirectory("host");
             Directory.CreateDirectory(Mods);
             Directory.CreateDirectory(Config);
@@ -92,10 +96,11 @@ internal static unsafe partial class Program
 
         public void Run(Action test, bool nullSlots = false, bool capabilities = true,
             NativeSupport natives = NativeSupport.Unavailable, bool gameNatives = false,
-            string build = "1.0.2.1", bool canvasSlots = true)
+            string build = "1.0.2.1", bool canvasSlots = true, ushort abiMinor = 10)
         {
             MockHost.Logs.Clear();
             MockHost.ResetSession();
+            MockHost.AbiMinor = abiMinor;
             MockHost.MenuCapabilities = capabilities;
             MockHost.Natives = natives;
             MockHost.GameNatives = gameNatives;
@@ -132,7 +137,7 @@ internal static unsafe partial class Program
                 $"HUD={MockHost.HudCount}, key={MockHost.KeyCount}");
         }
 
-        public void Dispose() => root.Delete(recursive: true);
+        public void Dispose() => runner.Delete(recursive: true);
     }
 
     private static void CheckLifecycle()

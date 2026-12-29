@@ -59,7 +59,7 @@ cp "$ROOT/LICENSE" "$stage/dotnet/LICENSE.txt"
 cp "$ROOT/llms.txt" "$stage/dotnet/llms.txt"
 
 printf '%s\r\n' "VISE.NET $VERSION (.NET $runtime runtime included)" "" \
-  "Requires VISE 1.0.0 or newer (header checked up to 1.1.0) in your runner folder." \
+  "Requires VISE 1.0.0 or newer (header checked up to 1.2.0) in your runner folder." \
   "1. Close the game." \
   "2. Extract this zip into the runner folder: the one holding the runner .exe," \
   "   vise_core.dll and plugins/." \

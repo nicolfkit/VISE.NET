@@ -1,10 +1,11 @@
 # VISE Menu parity inventory
 
-Source: upstream `plugins/vise-menu` at commit `2b9fe256` (`git show 2b9fe256:plugins/vise-menu/src/<file>`).
+Source: upstream `plugins/vise-menu` at `v1.2.0`. The port was made from `2b9fe256` and brought up to v1.2.0
+in T41 (see "VISE 1.2.0" below). The page tables and their file:line references still describe `2b9fe256`.
 Contract: `contract/vise-menu.md`. File:line references below are into upstream `src/`.
 Status: `todo`, `done`, or `left out: <reason>`. A feature that is left out must not appear as a dead row.
 
-## Status (T30)
+## Status (T41)
 
 **Nothing has been tested in the game.** Every `done` or `partial` below means ported and run against a
 fake host with fake game calls; no run has used the real helper inside the real game.
@@ -20,7 +21,38 @@ hidden or report that they are unavailable.
 `Persist Core Gameplay Toggles` keeps the same six toggles as upstream under the `config.applying` crash
 guard. A save file that cannot be read is left alone: the menu does not overwrite it. Translations apply at
 display time, so row ids stay English. A final process shutdown has no script tick for native cleanup:
-disable or reload through F3 while the host is running to restore game state.
+disable or reload through F3 while the host is running to restore game state. A bridge hot reload gives no tick
+either: only the player-control lock is remembered and released by the next instance in the same game process.
+If the menu is removed during that reload, nothing releases it. When the marker for this cannot be written,
+the player is not locked and only the controls are disabled.
+
+## VISE 1.2.0
+
+Changes between `2b9fe256` and `v1.2.0`, including the v1.1.0 ones. None has been tried in the game.
+
+| Upstream change | Here |
+|---|---|
+| Emergency Siren uses `_SET_VEHICLE_SPECIAL_LIGHTS` | done |
+| Player control locked while the menu is open | done: `SET_PLAYER_CONTROL` every tick while open, given back on close, disable, reload, unload and when Lock Game Input is turned off, and after a bridge hot reload by the next instance. The mod manager's input capture disables 55 individual controls and the menu the other 25 of upstream's 80 |
+| `Settings > Lock Game Input`, default on | done (T45): covers both the player lock and the manager disabling game controls. Off, the menu still captures the keyboard, so keyboard movement stays blocked |
+| `lock_game_input` under `[vise]` in `vise.ini` | done (T45): wins over the saved setting at load; changing the setting updates the key. Looked for beside the game, then in the runner folder |
+| D-pad navigation; the left stick no longer moves the menu | already so: the port never used the stick |
+| Garage schema 2: factory preset, captured kit and preset, roof and tracker state; schema 1 read | done. Upstream's `model_hash` string is now written; numbers from VISE.NET 0.6 and older are still read, in files without schema 2. The first schema 2 save copies the old file to `vise-menu-garage.v1.json`. A newer or damaged file is refused as a whole and not overwritten, and edits are refused when the file changed on disk after the menu read it (reload the menu to pick it up). Names are limited to 64 bytes and written without `\u` escapes |
+| Garage restore in passes, preset first, partial copies reported and not entered | done |
+| A restored vehicle keeps its handling: the sliders switch to it on entry and back on exit | partial: grip, power, top speed and brakes follow upstream. The helper holds one stance at a time, so applying a stance to another vehicle puts a parked garage vehicle back to stock height until you re-enter it. The tuning is kept for the session, as upstream does |
+| `Factory Preset` page of a saved vehicle | done |
+| Clone Current Vehicle copies parts, paint, plate and lights | done; needs the helper |
+| Devil's Rope Gauntlet factory version | done |
+| Training records found in the young and old script heaps | done; the memory walk has only been compiled, as it needs Windows and the game |
+| Vietnamese locale, updated Turkish | done. The `vi` letters are in the glyph ranges of the VISE 1.2.0 HUD font |
+| Vietnamese and Korean phrase composition of catalogue help, Vietnamese save warnings | left out: the port translates whole strings and label prefixes only |
+| Simplified Chinese (`zh-CN.json` and built-in table), Korean | left out: the HUD font has no CJK or Hangul glyphs |
+| Glyph ranges, font density, accented upper case, external HUD renderer, D3D overlay changes | left out: they belong to upstream's own overlay, which the port does not have |
+| Stricter story script launch checks | no change needed: the port never passes a launch descriptor or payload, so its decision is the same |
+| `add_kit`, story script SDK header, `draw_game_backdrop` | not used by upstream's menu |
+| Upstream C++ tests | not ported: they test the C++ overlay and stores |
+
+The helper (`VM_ABI_VERSION` 3) is built from the v1.2.0 runtime and accepts hosts from ABI 1.10.
 
 ## Shared helpers (T17)
 
@@ -194,8 +226,8 @@ Remaining needs: pause-menu entry and a forwarder for the extension ABI.
 | `veh_presets` | Save Current Vehicle as Preset<br>**CUSTOM PRESETS (**: *(dynamic)*, Delete Last Custom Preset<br>**FEATURED PRESETS**: *(dynamic)* | `build_vehicle_presets_page` trainer.cpp:15824<br>`get_player_vehicle`, `save_favorites`, `begin_vehicle_spawn` | async_task_spawner_ready, hover_preview | done |
 | `veh_cat_*` | *(rows built from data or shared helpers)* | `build_vehicle_category_page` trainer.cpp:15928<br>`make_vehicle_spawn_row` | - | done |
 | `veh_spawn_opts` | Auto-Warp Into Spawned Vehicle, Spawn Upgraded / Pit-Stopped, Delete Previous Spawned Vehicle, Unlock & Clear Hotwire, Remove Trackers on Spawn, Spawn Godmode, Tag Spawned Vehicles on Minimap | `build_vehicle_spawn_opts_page` trainer.cpp:15957<br>`set_tag_spawned_vehicles_blip` | - | done |
-| `veh_handling` | **RESET & DIAGNOSTICS**: Reset Handling & Stance to Stock, Stance Backend Status, Estimated Top Speed<br>**HANDLING & DRIFT**: Drift Mode (Low Grip), Power / Torque Multiplier, Top Speed Boost (%), Brake Strength, Brake Bias (Rear <-> Front)<br>**STANCE & WHEELS (1.0.2.1)**: Suspension Height (All Wheels), Front Suspension Height, Rear Suspension Height, Front Wheel Camber, Rear Wheel Camber, Front Track Width, Rear Track Width<br>**HANDLING PRESETS**: Preset: | `build_vehicle_handling_page` trainer.cpp:29009<br>`get_player_vehicle`, `stance_controller_for`, `reset_vehicle_handling_to_stock` | vehicle_stance_backend_ops, vehicle_stance_supported | done |
-| `veh_garage[/...]` | Spawn, Overwrite With Current Vehicle, Rename, Delete, Save Current Vehicle, *(dynamic)* | `build_garage_page` garage_menu.cpp:295<br>`start_garage_spawn`, `save_current_garage_vehicle` | async_task_spawner_ready, hover_preview, is_tracker_mod_hash, read_vehicle_light_groups, read_vehicle_mods, read_vehicle_plate_text | done |
+| `veh_handling` | **RESET & DIAGNOSTICS**: Reset Handling & Stance to Stock, Stance Backend Status, Estimated Top Speed<br>**HANDLING & DRIFT**: Drift Mode (Low Grip), Power / Torque Multiplier, Top Speed Boost (%), Brake Strength, Brake Bias (Rear <-> Front)<br>**STANCE & WHEELS (1.0.2.1)**: Suspension Height (All Wheels), Front Suspension Height, Rear Suspension Height, Front Wheel Camber, Rear Wheel Camber, Front Track Width, Rear Track Width<br>**HANDLING PRESETS**: Preset: | `build_vehicle_handling_page` trainer.cpp:29009<br>`get_player_vehicle`, `stance_controller_for`, `reset_vehicle_handling_to_stock` | vehicle_stance_backend_ops, vehicle_stance_supported | partial: one stance at a time, see VISE 1.2.0 above |
+| `veh_garage[/...]` | Spawn, Overwrite With Current Vehicle, Rename, Delete, Save Current Vehicle, *(dynamic)* | `build_garage_page` garage_menu.cpp:295<br>`start_garage_spawn`, `save_current_garage_vehicle` | async_task_spawner_ready, hover_preview, is_tracker_mod_hash, read_vehicle_light_groups, read_vehicle_mods, read_vehicle_plate_text | partial: one stance at a time, see VISE 1.2.0 above |
 
 ### Weapon
 

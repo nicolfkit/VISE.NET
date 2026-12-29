@@ -8,8 +8,9 @@ internal sealed class TrainingVm(GameMemory memory)
 {
     internal static readonly uint[] Characters = [ProtagonistSwitch.Jason, ProtagonistSwitch.Lucia];
     internal static readonly uint[] Scopes = [0x25350E5C, 0xB3634B85];
-    private const ulong ArenaBaseRva = 0x0ABCE178, ArenaSizeRva = 0x0ABCE1B0, MapTypeRva = 0x0ABC4750;
-    private const ulong MinArena = 4096, MaxArena = 64 * 1024 * 1024;
+    private const ulong YoungHeapRva = 0x0ABCE178, OldHeapRva = 0x0ABCE1E8, MapTypeRva = 0x0ABC4750;
+    // The game's script heap: a young range and an old one. The high byte of a type pointer is a GC tag.
+    private const ulong YoungSize = 0x200000, OldSize = 0x1000000, HeaderMask = 0x00FFFFFFFFFFFFFF;
     private const int Chunk = 64 * 1024, ChunksPerPoll = 16, HeaderSize = 40, EntrySize = 24;
 
     [StructLayout(LayoutKind.Sequential)]
@@ -38,7 +39,9 @@ internal sealed class TrainingVm(GameMemory memory)
     [StructLayout(LayoutKind.Sequential)]
     private struct Entry
     {
-        internal ulong Bucket, Key, Owner;
+        internal ulong Bucket;
+        internal uint Key, Padding;
+        internal ulong Owner;
     }
 
     [StructLayout(LayoutKind.Explicit, Size = 0x58)]
@@ -52,7 +55,8 @@ internal sealed class TrainingVm(GameMemory memory)
 
     private readonly record struct Binding(ulong Map, uint Slot);
 
-    private ulong _base, _size, _mapType, _offset;
+    // [_base, _base+_size) and, when the heaps do not touch, [_second, _second+_secondSize).
+    private ulong _base, _size, _second, _secondSize, _young, _old, _mapType, _offset;
     private readonly Binding[] _bound = new Binding[2], _found = new Binding[2];
     private readonly bool[] _ambiguous = new bool[2];
     private byte[]? _chunk;
@@ -67,7 +71,7 @@ internal sealed class TrainingVm(GameMemory memory)
 
     internal void Forget()
     {
-        _base = _size = _mapType = _offset = 0;
+        _base = _size = _second = _secondSize = _young = _old = _mapType = _offset = 0;
         Array.Clear(_bound);
         Array.Clear(_found);
         Array.Clear(_ambiguous);
@@ -75,24 +79,33 @@ internal sealed class TrainingVm(GameMemory memory)
         _missed = 0;
     }
 
-    private bool Arena(out ulong start, out ulong size, out ulong mapType)
+    private bool Heaps(out ulong young, out ulong old, out ulong mapType)
     {
-        size = mapType = 0;
-        return memory.ReadRva(ArenaBaseRva, out start) && memory.ReadRva(ArenaSizeRva, out size) &&
-            memory.Resolve(MapTypeRva, 8, out mapType) && GameMemory.Pointer(start) && size is >= MinArena and <= MaxArena;
+        old = mapType = 0;
+        return memory.ReadRva(YoungHeapRva, out young) && memory.ReadRva(OldHeapRva, out old) &&
+            memory.Resolve(MapTypeRva, 8, out mapType) && GameMemory.Pointer(young) && GameMemory.Pointer(old);
+    }
+
+    // Overlapping ranges are merged so that their bytes are visited once.
+    internal static (ulong Base, ulong Size, ulong Second, ulong SecondSize) Bounds(ulong young, ulong old)
+    {
+        var (a, aSize, b, bSize) = young <= old ? (young, YoungSize, old, OldSize) : (old, OldSize, young, YoungSize);
+        return b <= a + aSize ? (a, Math.Max(aSize, b + bSize - a), 0, 0) : (a, aSize, b, bSize);
     }
 
     private bool Inside(ulong address, ulong bytes) =>
-        address >= _base && bytes <= _size && address - _base <= _size - bytes;
+        address >= _base && bytes <= _size && address - _base <= _size - bytes ||
+        address >= _second && bytes <= _secondSize && address - _second <= _secondSize - bytes;
 
     private unsafe bool Load<T>(ulong address, out T value) where T : unmanaged
     {
         value = default;
-        return Inside(address, (ulong)sizeof(T)) && memory.Read(address, out value);
+        return Inside(address, (ulong)sizeof(T)) &&
+            memory.ReadRecord(address, out value, (_young, YoungSize), (_old, OldSize));
     }
 
     private bool HeaderAt(ulong address, out Header header) =>
-        Load(address, out header) && header.Type == _mapType && header.Stride == EntrySize && header.Count > 0 &&
+        Load(address, out header) && (header.Type & HeaderMask) == _mapType && header.Stride == EntrySize && header.Count > 0 &&
         header.Count <= header.Capacity && header.Capacity <= 256 &&
         Inside(address, HeaderSize + (ulong)header.Capacity * EntrySize);
 
@@ -130,15 +143,16 @@ internal sealed class TrainingVm(GameMemory memory)
     // Scans at most 1 MiB a call, only while a wanted character is missing. Returns the ready characters.
     internal int Poll(double now, int wanted, bool ready)
     {
-        if (!ready || !Arena(out ulong start, out ulong size, out ulong mapType))
+        if (!ready || !Heaps(out ulong young, out ulong old, out ulong mapType))
         {
             Forget();
             return 0;
         }
-        if (start != _base || size != _size || mapType != _mapType)
+        if (young != _young || old != _old || mapType != _mapType)
         {
             Forget();
-            (_base, _size, _mapType) = (start, size, mapType);
+            (_young, _old, _mapType) = (young, old, mapType);
+            (_base, _size, _second, _secondSize) = Bounds(young, old);
         }
         int mask = 0;
         for (int who = 0; who < 2; ++who)
@@ -147,21 +161,24 @@ internal sealed class TrainingVm(GameMemory memory)
         if (_offset == 0 && (wanted & ~mask) == 0 || now < _retryAt) return mask;
 
         _chunk ??= new byte[Chunk];
-        for (int batch = 0; batch < ChunksPerPoll && _offset < _size; ++batch)
+        ulong total = _size + _secondSize;
+        for (int batch = 0; batch < ChunksPerPoll && _offset < total; ++batch)
         {
-            int bytes = (int)Math.Min(Chunk, _size - _offset);
+            bool first = _offset < _size;
+            ulong start = first ? _base + _offset : _second + (_offset - _size);
+            int bytes = (int)Math.Min(Chunk, (first ? _size : total) - _offset);
             var data = _chunk.AsSpan(0, bytes);
-            if (!memory.ReadBytes(_base + _offset, data))
+            if (!memory.ReadHeap(start, data, (_young, YoungSize), (_old, OldSize)))
             {
                 Forget();
                 return 0;
             }
             var words = MemoryMarshal.Cast<byte, ulong>(data);
             for (int i = 0; i < words.Length; ++i)
-                if (words[i] == _mapType) Inspect(_base + _offset + (ulong)i * 8);
+                if ((words[i] & HeaderMask) == _mapType) Inspect(start + (ulong)i * 8);
             _offset += (ulong)bytes;
         }
-        if (_offset < _size) return mask;
+        if (_offset < total) return mask;
 
         mask = 0;
         for (int who = 0; who < 2; ++who)
@@ -183,18 +200,18 @@ internal sealed class TrainingVm(GameMemory memory)
     internal bool Write(int who, int skill, Skill desired, out Skill old)
     {
         old = default;
-        if (!Allowed(who, skill, desired) || !Arena(out ulong start, out ulong size, out _) || start != _base ||
-            size != _size || !Resolve(_bound[who], who, out var record, out ulong address))
+        if (!Allowed(who, skill, desired) || !Heaps(out ulong young, out ulong old0, out _) || young != _young ||
+            old0 != _old || !Resolve(_bound[who], who, out var record, out ulong address))
             return false;
         old = record.Get(skill);
         ulong field = address + (skill == 0 ? 20u : skill == 1 ? 32u : 44u);
-        if (old != desired && !WriteSkill(field, skill, desired)) return false;
+        if (old != desired && !WriteSkill(field, skill, old, desired)) return false;
         if (skill == 0)
         {
             int shape = Math.Min(16, 4 * Math.Clamp(desired.Level, 0, 4) + Math.Clamp(record.Weight, 0, 3));
-            if (shape != record.Body && !memory.Write(address + 4, shape))
+            if (shape != record.Body && !Replace(address + 4, record.Body, shape))
             {
-                if (old != desired) WriteSkill(field, skill, old);
+                if (old != desired) WriteSkill(field, skill, desired, old);
                 return false;
             }
         }
@@ -202,6 +219,13 @@ internal sealed class TrainingVm(GameMemory memory)
     }
 
     // Focus has no session count: its third word belongs to the next field.
-    private bool WriteSkill(ulong field, int skill, Skill value) =>
-        skill == 2 ? memory.Write(field, (ulong)(uint)value.Level | (ulong)(uint)value.Points << 32) : memory.Write(field, value);
+    private bool WriteSkill(ulong field, int skill, Skill before, Skill after) => skill == 2
+        ? Replace(field, Words(before), Words(after)) : Replace(field, before, after);
+
+    private static ulong Words(Skill value) => (uint)value.Level | (ulong)(uint)value.Points << 32;
+
+    // The record may have moved on since it was read: write only over the bytes we expect.
+    private bool Replace<T>(ulong address, T before, T after) where T : unmanaged, IEquatable<T> =>
+        Load(address, out T current) && current.Equals(before) &&
+        memory.WriteRecord(address, after, (_young, YoungSize), (_old, OldSize));
 }

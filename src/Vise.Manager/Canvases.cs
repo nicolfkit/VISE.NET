@@ -18,7 +18,7 @@ internal sealed unsafe class Canvases(string home)
 
     internal bool Begin(DrawApiV1* draw, HudCommand[][] frames)
     {
-        if (draw == null || draw->Size < sizeof(DrawApiV1) || draw->CreateCanvas == null ||
+        if (draw == null || draw->Size < Hud.CanvasSize || draw->CreateCanvas == null ||
             draw->UpdateCanvas == null || draw->DrawCanvas == null || draw->DestroyCanvas == null)
             return false;
 

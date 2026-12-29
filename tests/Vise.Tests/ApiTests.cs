@@ -8,7 +8,9 @@ internal static unsafe partial class Program
     private static void CheckModApi()
     {
         CheckHudAndCanvas();
+        CheckGameBackdrop();
         CheckHeldKeysAndCapture();
+        CheckCaptureWithoutControlLock();
         CheckTypedNatives();
     }
 
@@ -73,6 +75,56 @@ internal static unsafe partial class Program
         Console.WriteLine("PASS mod HUD snapshot, canvas upload, stride, update, scale, legacy and missing slots");
     }
 
+    private static void CheckGameBackdrop()
+    {
+        using var install = new Install();
+        install.Add("HudMod");
+        void RunOnHost(ushort minor, Action replay) => install.Run(() =>
+        {
+            MockHost.Tick(0.125);
+            replay();
+            // Release the live canvas before the mock resets its IDs between hosts.
+            Press('H');
+            Require(Frame().Length == 0 && Recorder.LiveCanvases == 0, "Backdrop fixture left a canvas live");
+        }, abiMinor: minor);
+
+        RunOnHost(11, () =>
+        {
+            // Replay the same snapshot with different overlay capabilities. Both
+            // attempts are recorded even when the host returns zero.
+            var drawn = Replay(BackdropSupport.Available, "backdrop", "backdrop");
+            Require(drawn[0] is { Preset: 4, X: 125, Y: 10, W: 15, H: 20 } &&
+                    drawn[0].Rgba.SequenceEqual([5 / 255f, 6 / 255f, 7 / 255f, 8 / 255f]),
+                "Backdrop preset, scaled bounds or tint changed");
+            Require(drawn[1] is { Preset: 0, X: 150, Y: 35, W: 40, H: 45, Rgba: [1, 1, 1, 1] },
+                "Default backdrop did not use Settings and white tint");
+
+            CheckFill(Replay(BackdropSupport.Unavailable, "backdrop", "rect", "backdrop")[1]);
+            CheckFill(Replay(BackdropSupport.MissingSlot, "rect")[0]);
+            CheckFill(Replay(BackdropSupport.PartialSlot, "rect")[0]);
+        });
+        Console.WriteLine("PASS ABI 1.11 backdrop replay, defaults, zero return, null and partial slots");
+
+        RunOnHost(10, () => CheckFill(Replay(BackdropSupport.Available, "rect")[0]));
+        Console.WriteLine("PASS ABI 1.10 backdrop fallback with gradient and canvas");
+
+        static DrawCommand[] Replay(BackdropSupport support, params string[] prefix)
+        {
+            // 1200x540 fits the design surface at half scale with a 120px left margin.
+            var frame = Task.Run(() => MockHost.Render(1200, 540, backdrop: support)).GetAwaiter().GetResult();
+            string[] expected = [.. prefix, "rect", "gradient", "line", "text", "canvas"];
+            var ops = frame.Select(c => c.Op);
+            Require(ops.SequenceEqual(expected),
+                $"Unexpected ABI 1.{MockHost.AbiMinor} replay ({support}): {string.Join(", ", ops)}");
+            return frame;
+        }
+
+        static void CheckFill(DrawCommand fill) =>
+            Require(fill is { Op: "rect", X: 125, Y: 10, W: 15, H: 20, Rounding: 0 } &&
+                    fill.Rgba.SequenceEqual([80 / 255f, 90 / 255f, 100 / 255f, 110 / 255f]),
+                "Backdrop fallback changed bounds or applied the artwork tint");
+    }
+
     private static void CheckHeldKeysAndCapture()
     {
         using var install = new Install();
@@ -122,6 +174,53 @@ internal static unsafe partial class Program
             ExpectCollectedNamed(loader, "HudMod");
         }, natives: NativeSupport.Available, gameNatives: true);
         Console.WriteLine("PASS held keys, exclusive capture, manager preemption and unload release");
+    }
+
+    private static void CheckCaptureWithoutControlLock()
+    {
+        // Mods built against 0.4.0 bind the one-argument method.
+        Require(typeof(ViseContext).GetMethod("TryCaptureInput", [typeof(KeyBind)]) != null &&
+                typeof(ViseContext).GetMethod("TryCaptureInput", [typeof(KeyBind), typeof(bool)]) != null,
+            "TryCaptureInput lost a signature");
+        using var install = new Install();
+        install.Add("HudMod");
+        install.Add("SettingsMod");
+        install.Run(() =>
+        {
+            void Expect(bool suppressed, string when)
+            {
+                MockHost.DisabledControls.Clear();
+                MockHost.Tick(0.125);
+                Require(MockHost.DisabledControls.Count == (suppressed ? 110 : 0),
+                    $"{when}: {MockHost.DisabledControls.Count} controls disabled");
+            }
+
+            Press('N');
+            MockHost.Tick(0.125);
+            ExpectLog("hudmod lock=False");
+            Expect(false, "Capture without the control lock");
+            ExpectLatest("hudmod held K=False capture=True");
+            Press('K', Ctrl); // still exclusive: the other mod gets nothing
+            ExpectLog("probe A pressed", 0);
+
+            Press('L');
+            MockHost.Tick(0.125);
+            Expect(true, "Turning the lock on while captured");
+            Press('N');
+            MockHost.Tick(0.125);
+            Expect(false, "Turning the lock off while captured");
+
+            Press(F3);
+            ExpectLog("hudmod lost capture");
+            Expect(true, "Manager menu");
+            Press(F3);
+            Expect(false, "After closing the manager");
+
+            Press(F8); // the one-argument overload locks
+            ExpectLog("hudmod captured");
+            Expect(true, "One-argument capture");
+        }, natives: NativeSupport.Available, gameNatives: true);
+        Console.WriteLine("PASS capture with and without the game control lock");
     }
 
     private static void CheckTypedNatives()

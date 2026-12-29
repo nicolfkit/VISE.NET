@@ -40,11 +40,12 @@ internal sealed partial class Menu
     private readonly PreviewPanel _previews;
     internal bool Open => _visible && Context.HasInputCapture;
 
-    internal Menu(ViseContext context, Preferences preferences, GameCalls? calls = null)
+    internal Menu(ViseContext context, Preferences preferences, GameCalls? calls = null, IProcessMemory? memory = null)
     {
         Context = context;
         Settings = preferences;
-        Memory = new(context, context.GetTargetImage());
+        Memory = new(context, context.GetTargetImage(), memory);
+        _playerLocked = LockedEarlier();
         OnTick(_ => Calls!.Tick());
         Assets = new(context);
         Tasks = new(this);
@@ -143,8 +144,91 @@ internal sealed partial class Menu
         }
     }
 
+    // SET_PLAYER_CONTROL is the game's own pad lock: it drops gameplay input after the device read,
+    // so a controller cannot drive the player while the menu is open.
+    private bool _playerLocked;
+    private string LockMarker => Path.Combine(Context.ConfigDirectory, "player.locked");
+    private static string Session()
+    {
+        using var game = System.Diagnostics.Process.GetCurrentProcess();
+        return FormattableString.Invariant($"{game.Id} {game.StartTime.ToUniversalTime().Ticks}");
+    }
+
+    // A bridge hot reload stops this mod without a tick to unlock on. The marker tells the next
+    // instance in the same game process to give control back.
+    private bool LockedEarlier()
+    {
+        try
+        {
+            if (!File.Exists(LockMarker)) return false;
+            if (File.ReadAllText(LockMarker) == Session()) return true;
+            File.Delete(LockMarker);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Context.Log($"Cannot read the player lock marker. {ex.Message}", LogLevel.Warn);
+        }
+        return false;
+    }
+
+    private bool _markerFailed;
+
+    // False when the marker could not be updated.
+    private bool MarkLock(bool locked)
+    {
+        try
+        {
+            if (!locked) File.Delete(LockMarker);
+            else
+            {
+                Directory.CreateDirectory(Context.ConfigDirectory);
+                File.WriteAllText(LockMarker, Session());
+            }
+            _markerFailed = false;
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            if (!_markerFailed) Context.Log($"Cannot update the player lock marker. {ex.Message}", LogLevel.Warn);
+            _markerFailed = true;
+            return false;
+        }
+    }
+
+    private void LockPlayer(bool locked)
+    {
+        if (!locked && !_playerLocked || !Context.CanInvokeNatives) return;
+        // Without the marker a bridge reload could leave the lock behind, so only the per-frame
+        // control suppression applies.
+        if (locked && !_playerLocked && !MarkLock(true)) return;
+        if (!Context.Call(Data.Natives.SET_PLAYER_CONTROL, 0, !locked, 0).Ok) return;
+        if (!locked) MarkLock(false);
+        _playerLocked = locked;
+    }
+
+    // Upstream's lock also covers these. The manager's capture disables the rest for every mod.
+    private const ulong DisableControlAction = 0xF863094301664992;
+    private static readonly uint[] MoreControls = Array.ConvertAll(new[]
+    {
+        "INPUT_DIVE", "INPUT_LOOK_LR", "INPUT_LOOK_UD", "INPUT_VEH_MOVE_LEFT_ONLY", "INPUT_VEH_MOVE_RIGHT_ONLY",
+        "INPUT_VEH_ATTACK2", "INPUT_VEH_PASSENGER_ATTACK", "INPUT_VEH_PASSENGER_AIM", "INPUT_VEH_HEADLIGHT",
+        "INPUT_VEH_NEXT_RADIO", "INPUT_VEH_PREV_RADIO", "INPUT_WEAPON_WHEEL_UD", "INPUT_WEAPON_WHEEL_LR",
+        "INPUT_WEAPON_WHEEL_NEXT", "INPUT_WEAPON_WHEEL_PREV", "INPUT_SELECT_NEXT_WEAPON",
+        "INPUT_SELECT_PREV_WEAPON", "INPUT_DRAW_WEAPON", "INPUT_ATTACK2", "INPUT_MELEE_ATTACK",
+        "INPUT_MELEE_BLOCK", "INPUT_MELEE_ATTACK_ALTERNATE", "INPUT_VEH_SELECT_NEXT_WEAPON",
+        "INPUT_VEH_SELECT_PREV_WEAPON", "INPUT_CONTEXT_SECONDARY",
+    }, ViseContext.Joaat);
+
+    private void DisableMoreControls()
+    {
+        foreach (uint group in (ReadOnlySpan<uint>)[0, 2])
+            foreach (uint control in MoreControls)
+                Context.Call(DisableControlAction, group, control, true);
+    }
+
     private void Close()
     {
+        LockPlayer(false);
         Context.ReleaseInput();
         _visible = false;
         _edit = null;
@@ -152,11 +236,13 @@ internal sealed partial class Menu
         _confirm = null;
     }
 
+    private bool Capture() => Context.TryCaptureInput(new(Settings.ToggleVk), Settings.LockGameInput);
+
     internal void Show()
     {
         if (!Open)
         {
-            _visible = Context.TryCaptureInput(new(Settings.ToggleVk));
+            _visible = Capture();
             if (_visible) Refresh();
         }
     }
@@ -299,6 +385,12 @@ internal sealed partial class Menu
         Tasks.Tick(dt);
         Waypoint.Tick(dt);
         for (int i = 0, count = _ticks.Count; i < count; ++i) _ticks[i](dt);
+        // Every tick: the game gives control back on its own after deaths, switches and cutscenes.
+        // Applies a changed Lock Game Input or toggle key while the menu stays open.
+        if (Open) Capture();
+        bool locked = Open && Settings.LockGameInput;
+        LockPlayer(locked);
+        if (locked) DisableMoreControls();
         if (!Open && _time >= _until)
             return;
         Translator.Use(Settings.Language);

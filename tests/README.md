@@ -33,8 +33,15 @@ The expected IDs come from `disableGameControlsWhileOpen` in
 arguments, thread and timing. Actual game input suppression and the Windows
 capture export require separate integration checks.
 
+MenuProbeMod compiles VISE Menu's sources with fake game calls and fake process
+memory, and runs the garage, tuning and training checks inside the host. It logs
+`gp ok` or `gp FAIL` lines and changes native returns with a `qa.native` event.
+Each test install has its own runner folder holding `dotnet/`.
+
 HudMod and NativeMod cover the public HUD, canvas, held-key, capture, typed
-native and joaat APIs. ViseMenu is loaded as a real mod: F4 opens it, every
+native and joaat APIs. HudMod replays game backdrops on ABI 1.10 and 1.11,
+including unavailable artwork and a missing or truncated callback.
+ViseMenu is loaded as a real mod: F4 opens it, every
 registered page is resolved, and a tick-driven disable restores wanted state.
 Native fakes keep only counts and a 64-call watch list. `tests/run.sh` sets
 `DOTNET_GCHeapHardLimit=0x80000000`.

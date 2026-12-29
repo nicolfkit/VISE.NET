@@ -9,6 +9,7 @@ public sealed class MenuMod : ViseMod
     private Preferences? _preferences;
     public override Preferences Settings => _preferences ??= new Preferences(KeroseneInstalled());
     private Menu? _menu;
+    private InputLockIni? _inputIni;
     private bool _openRequested;
     private string Marker => Path.Combine(Context.ConfigDirectory, "config.applying");
     private bool _guard;
@@ -31,10 +32,28 @@ public sealed class MenuMod : ViseMod
             return;
         }
         GuardSavedToggles();
+        ReadInputOverride();
         _menu = new(Context, Settings);
         _menu.RegisterAreas();
         if (Context.HasCapability("events"))
             Context.Subscribe("vise.menu.open", (_, _) => _openRequested = true);
+    }
+
+    // The runner's vise.ini sits beside the game or in the folder holding plugins/ and dotnet/.
+    private void ReadInputOverride()
+    {
+        string runner = Path.GetFullPath(Path.Combine(Context.ConfigDirectory, "..", "..", ".."));
+        var game = Path.GetDirectoryName(Environment.ProcessPath);
+        _inputIni = InputLockIni.Find(game == null ? [Path.Combine(runner, "vise.ini")]
+            : [Path.Combine(game, "vise.ini"), Path.Combine(runner, "vise.ini")]);
+        if (_inputIni != null)
+            Settings.LockGameInput = _inputIni.Value;
+    }
+
+    private void SaveInputOverride()
+    {
+        if (_inputIni != null && _inputIni.Value != Settings.LockGameInput && !_inputIni.Write(Settings.LockGameInput))
+            Context.Log("Could not update lock_game_input in vise.ini", LogLevel.Warn);
     }
 
     private void GuardSavedToggles()
@@ -85,6 +104,7 @@ public sealed class MenuMod : ViseMod
         }
         double dt = double.IsFinite(dtSeconds) ? Math.Max(0, dtSeconds) : 0;
         _menu.Tick(dt);
+        SaveInputOverride();
         _elapsed += dt;
         if (_elapsed >= 60)
             ClearGuard();
@@ -93,6 +113,7 @@ public sealed class MenuMod : ViseMod
     public override void OnUnload()
     {
         _menu?.Restore();
+        SaveInputOverride();
         ClearGuard();
     }
 }

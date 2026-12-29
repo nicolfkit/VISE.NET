@@ -85,9 +85,11 @@ public unsafe struct DrawApiV1
     public delegate* unmanaged[Cdecl]<void*, uint, byte*, nuint, uint, int> UpdateCanvas;
     public delegate* unmanaged[Cdecl]<void*, uint, float, float, float, float, float, float, float, float, int> DrawCanvas;
     public delegate* unmanaged[Cdecl]<void*, uint, void> DestroyCanvas;
+    /// <summary>Optional ABI 1.11 slot. Returns zero when the requested game backdrop is unavailable.</summary>
+    public delegate* unmanaged[Cdecl]<void*, uint, float, float, float, float, float, float, float, float, int> DrawGameBackdrop;
 }
 
-// third_party/vise/vise.h, ABI 1.10. Preserve every slot, including unused services.
+// third_party/vise/vise.h, ABI 1.11. Preserve every slot, including unused services.
 [StructLayout(LayoutKind.Sequential)]
 public unsafe struct HostApiV1
 {

@@ -278,6 +278,13 @@ internal sealed partial class Wardrobe
             _dressed.Remove(item);
             bool removed = categories.Count > 0 &&
                 _menu.Calls.RemoveCategories(ped, categories.ToArray()) == TaskResult.Complete;
+            if (removed && Outfits.BaseParts)
+            {
+                // Upstream wardrobe_category_places: which of the two base layers the item covered.
+                int slot = Category(item);
+                bool top = slot is >= 0 and <= 3 or >= 6 and <= 9 or 29, bottom = slot is >= 7 and <= 14 or 29;
+                if (top || bottom) _menu.Calls.EnsureBaseParts(ped, top, bottom);
+            }
             Reload();
             _menu.Toast((removed ? "Unequipped: " : "Could not unequip: ") + label);
             return;
@@ -422,8 +429,21 @@ internal sealed partial class Wardrobe
         _equipWait = 2;
     }
 
+    private static readonly WardrobeTagEntry AllClothes = new(ViseContext.Joaat("all_clothes"), "all_clothes",
+        "All Clothes", "");
+
     private void StripPage(Page page, string _)
     {
+        page.Action("Remove All Clothes",
+            "Removes all worn clothing slots in one step while keeping or adding the modeled base anatomy parts.",
+            () => Strip(AllClothes), badge: "ALL");
+        page.Toggle("Default to Modeled Base Parts",
+            "Keeps existing anatomy parts and gives stripped top and bottom slots the modeled base parts, not blank geometry.",
+            () => Outfits.BaseParts, v =>
+            {
+                Outfits.BaseParts = v;
+                _menu.Toast("Strip clothes: Default to modeled base parts " + (v ? "ON" : "OFF"));
+            });
         foreach (var tag in Catalogs.WardrobeStripTags)
             page.Action("Remove " + tag.DisplayName, $"{tag.Description} [0x{tag.TagHash:X8}]",
                 () => Strip(tag), badge: tag.TagName);
@@ -431,6 +451,7 @@ internal sealed partial class Wardrobe
 
     private static bool Matches(string tag, int category) => tag switch
     {
+        "all_clothes" => category is >= 0 and <= 30,
         "outfits" => FullBody(category),
         "hats" => category is 17 or 18,
         "eyewear" => category == 20,
@@ -456,15 +477,16 @@ internal sealed partial class Wardrobe
         TrackCharacter();
         _cleanup = null;
         _dressed.RemoveWhere(item => Matches(name, Category(item)));
-        bool knocked = name is "hats" or "eyewear";
-        if (knocked) C.Call(KNOCK_OFF_PED_PROP, ped, 0UL, name == "hats", name == "eyewear", name == "hats");
+        bool hats = name is "hats" or "all_clothes", eyewear = name is "eyewear" or "all_clothes";
+        bool knocked = hats || eyewear;
+        if (knocked) C.Call(KNOCK_OFF_PED_PROP, ped, 0UL, hats, eyewear, hats);
         var closet = Reload();
         if (closet == null && !_menu.Calls.Available)
         {
             _menu.Toast(knocked ? $"Removed {tag.DisplayName} props" : "Story wardrobe unavailable (switch to Jason or Lucia)");
             return;
         }
-        bool fullBody = name is "outfits" or "shirts_full" or "pants";
+        bool fullBody = name is "outfits" or "shirts_full" or "pants" or "all_clothes";
         var worn = closet?.Items.Where(i => i.Worn && i.Item is not (BodyMale or BodyFemale) &&
             (Matches(name, Category(i.Item)) || fullBody && FullBody(Category(i.Item)))).ToList() ?? [];
         if (closet != null)
@@ -476,11 +498,16 @@ internal sealed partial class Wardrobe
         int count = worn.Count;
         if (_menu.Calls.Available)
         {
-            outfits.Strip(ped, tag.TagHash,
+            outfits.Strip(ped, tag.TagHash, outfits.BaseParts,
                 applied => { if (!applied) _menu.Toast("Outfit request not applied: " + tag.DisplayName); },
                 out _, out var strip);
             knocked |= strip.KnockedProps;
             count += (int)strip.Removed;
+            if (count == 0 && !knocked && strip.BasePartsApplied > 0)
+            {
+                _menu.Toast("Applied modeled base parts for " + tag.DisplayName);
+                return;
+            }
         }
         _menu.Toast(count > 0 || knocked ? $"Removed {tag.DisplayName} ({count} item(s))"
             : $"Nothing to remove for {tag.DisplayName}");

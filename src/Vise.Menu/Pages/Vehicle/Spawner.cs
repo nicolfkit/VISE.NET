@@ -1,3 +1,4 @@
+using ViseMenu.Data;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using Vise;
@@ -39,6 +40,7 @@ internal sealed partial class VehicleArea
         internal GarageRestore? Restore;
         // A clone leaves its source, and the previous spawn, alone.
         internal bool DirectClone => Order.Garage != null && Order.Beside;
+        internal bool FromPreset;
     }
 
     private SpawnStore _spawn = null!;
@@ -95,13 +97,16 @@ internal sealed partial class VehicleArea
             ? position + new Vector3(MathF.Cos(heading) * 5.5f, MathF.Sin(heading) * 5.5f, .6f)
             : position + new Vector3(-MathF.Sin(heading) * distance, MathF.Cos(heading) * distance, 1);
         Context.Call(REQUEST_COLLISION_AT_COORD, point);
-        var job = _menu.Tasks.Spawn(new(EntityKind.Vehicle, order.Model, point, heading));
+        // A version built on another kit can only be created from its preset.
+        bool fromPreset = order.Garage == null && OtherKit(order.Name, order.Factory);
+        var job = _menu.Tasks.Spawn(new(EntityKind.Vehicle, fromPreset ? order.Factory : order.Model, point, heading,
+            Flags: fromPreset ? SpawnPresetHash : 0));
         if (!job.Pending)
         {
             _menu.Toast("Could not spawn " + order.Display + SpawnProblem(job.State));
             return false;
         }
-        _pending = new(order, job, ped);
+        _pending = new(order, job, ped) { FromPreset = fromPreset };
         _menu.Toast("Loading " + order.Display + "...");
         return true;
     }
@@ -232,7 +237,17 @@ internal sealed partial class VehicleArea
             // Some plate shaders only accept text at creation. It is checked again after the parts.
             if (wanted.PlateText.Length > 0) _menu.Calls.SetPlate(vehicle, wanted.PlateText);
         }
-        if (order.Factory != 0 && !ApplyKit(vehicle, order.Factory))
+        if (pending.FromPreset)
+        {
+            ulong created = Context.Call(GET_ENTITY_MODEL, vehicle).Low;
+            if (created != 0 && created != order.Model)
+            {
+                Delete(vehicle);
+                EndSpawn("Vehicle spawn cancelled: wrong vehicle model");
+                return false;
+            }
+        }
+        if (order.Factory != 0 && !pending.FromPreset && !ApplyKit(vehicle, order.Factory))
         {
             Delete(vehicle);
             EndSpawn("Could not apply vehicle preset: " + order.Display);
@@ -330,6 +345,17 @@ internal sealed partial class VehicleArea
             if (trackers) _menu.Calls.RemoveTrackers(vehicle);
             if (unlock) Unlock(vehicle);
         }
+    }
+
+    private const uint SpawnPresetHash = 1; // VM_SPAWN_PRESET_HASH
+
+    private static bool OtherKit(string model, uint preset)
+    {
+        if (preset == 0) return false;
+        var entry = Catalogs.FactoryModels.FirstOrDefault(m => m.Model == model);
+        for (int i = entry.First; i < entry.First + entry.Count; i++)
+            if (Catalogs.FactoryVersions[i].Preset == preset) return (Catalogs.FactoryVersions[i].Flags & 4) != 0;
+        return false;
     }
 
     // Body parts some presets would otherwise strip.

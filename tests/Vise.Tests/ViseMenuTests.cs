@@ -14,6 +14,9 @@ internal static unsafe partial class Program
         CheckViseMenuInputLock();
         CheckViseMenuReloadLock();
         CheckViseMenuScenarios();
+        CheckViseMenuCrashGuard();
+        CheckViseMenuReloadEffects();
+        CheckViseMenuDamagedSettings();
     }
 
     private static void CheckViseMenuGate()
@@ -46,7 +49,7 @@ internal static unsafe partial class Program
             Require(Frame().Length == 0, "ViseMenu started open");
             Press(F4);
             ExpectText(Frame(), "MAIN MENU", "Wanted Level", "Settings");
-            Require(MockHost.DisabledControls.Count == 160 && MockHost.DisabledControls.ToHashSet().SetEquals(UpstreamLock()),
+            Require(MockHost.DisabledControls.Count == UpstreamLock().Count() && MockHost.DisabledControls.ToHashSet().SetEquals(UpstreamLock()),
                 "Open ViseMenu did not disable upstream's controls once each");
 
             int pages = WalkRegisteredPages();
@@ -117,7 +120,7 @@ internal static unsafe partial class Program
                 Require(Watched(SetPlayerControl, 0) && MockHost.WatchedCalls[^1].Args[1] == 0, "Lock was not applied");
                 MockHost.DisabledControls.Clear();
                 MockHost.Tick(0.125);
-                Require(MockHost.DisabledControls.Count == 160, "Lock did not disable game controls");
+                Require(MockHost.DisabledControls.Count == UpstreamLock().Count(), "Lock did not disable game controls");
                 Require(File.ReadAllText(ini) == Before.Replace("= 0 ;", "= true ;"), "vise.ini was not updated in place");
 
                 MockHost.WatchedCalls.Clear();
@@ -148,7 +151,7 @@ internal static unsafe partial class Program
         Console.WriteLine("PASS ViseMenu Lock Game Input: vise.ini override, toggle while open, persistence");
     }
 
-    // v1.2.0 trainer.cpp, groups 0 and 2.
+    // v1.3.0 trainer.cpp, groups 0 and 2.
     private static IEnumerable<(ulong, ulong)> UpstreamLock() =>
         from name in """
             GAME_MENU_UP GAME_MENU_DOWN GAME_MENU_LEFT GAME_MENU_RIGHT GAME_MENU_ACCEPT GAME_MENU_CANCEL
@@ -162,6 +165,12 @@ internal static unsafe partial class Program
             SELECT_WEAPON WEAPON_WHEEL_UD WEAPON_WHEEL_LR WEAPON_WHEEL_NEXT WEAPON_WHEEL_PREV SELECT_NEXT_WEAPON
             SELECT_PREV_WEAPON DRAW_WEAPON ATTACK2 MELEE_ATTACK MELEE_BLOCK MELEE_ATTACK_ALTERNATE CHARACTER_WHEEL
             VEH_SELECT_NEXT_WEAPON VEH_SELECT_PREV_WEAPON CONTEXT_SECONDARY FRONTEND_PAUSE FRONTEND_PAUSE_ALTERNATE
+            FRONTEND_LB FRONTEND_RB OPEN_PHONE PHONE_CAMERA PHONE_UP PHONE_DOWN PHONE_LEFT PHONE_RIGHT PHONE_SELECT
+            PHONE_CANCEL PHONE_OPTION PHONE_EXTRA_OPTION CELLPHONE_UP CELLPHONE_DOWN CELLPHONE_LEFT CELLPHONE_RIGHT
+            CELLPHONE_SELECT CELLPHONE_OPTION CELLPHONE_EXTRA_OPTION CELLPHONE_CAMERA_FOCUS_LOCK CELLPHONE_CAMERA_GRID
+            CELLPHONE_CAMERA_SELFIE CELLPHONE_CAMERA_DOF CELLPHONE_CAMERA_EXPRESSION DPAD_UP DPAD_DOWN DPAD_LEFT
+            DPAD_RIGHT SCRIPT_PAD_UP SCRIPT_PAD_DOWN SCRIPT_PAD_LEFT SCRIPT_PAD_RIGHT REVEAL_HUD SELECT_RADAR_MODE
+            SHOW_SWITCH_CHARACTER TOGGLE_HOLSTER INTERACT_LOCKON
             """.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
         from @group in new ulong[] { 0, 2 }
         select (@group, (ulong)Vise.ViseContext.Joaat("INPUT_" + name));
@@ -219,11 +228,193 @@ internal static unsafe partial class Program
             MockHost.DisabledControls.Clear();
             MockHost.Tick(0.125);
             Require(Enabled() == "", "Locked the player without a recovery marker: " + Enabled());
-            Require(MockHost.DisabledControls.Count == 160, "Controls were not disabled without the marker");
+            Require(MockHost.DisabledControls.Count == UpstreamLock().Count(), "Controls were not disabled without the marker");
             Require(CountLogs("Cannot update the player lock marker") == 1, "The marker failure was not logged once");
         });
         Directory.Delete(marker);
         Console.WriteLine("PASS ViseMenu releases the player lock after a bridge reload");
+    }
+
+    // Start settings applied late are still covered by the crash marker, as are saved settings that first
+    // take effect when a player appears.
+    private static void CheckViseMenuCrashGuard()
+    {
+        const ulong ammo = 0xFC2FB742A0E6A6F3, cutscene = 0x5729033625EDA6F2, exists = 0xD1F0E9882BD42914;
+        using var install = new Install();
+        install.Add("ViseMenu");
+        string folder = Path.Combine(install.Config, "ViseMenu");
+        Directory.CreateDirectory(folder);
+        string start = Path.Combine(folder, "start_states.json"), guard = Path.Combine(folder, "config.applying");
+        void Ticks(int count)
+        {
+            for (int i = 0; i < count; i++) MockHost.Tick(0.125);
+        }
+        File.WriteAllText(start,
+            """{"version":1,"start_states":[{"row":"weapon/explosive_ammo","label":"Explosive Ammo","state":"ON"}]}""");
+        install.Run(() =>
+        {
+            MockHost.Watch.Add(ammo);
+            MockHost.returns[cutscene] = [1];
+            Ticks(500);
+            Require(!File.Exists(guard) && !Watched(ammo, 1), "The start setting did not wait for gameplay");
+            MockHost.returns[cutscene] = [0];
+            Ticks(50);
+            Require(Watched(ammo, 1) && File.Exists(guard), "A delayed start setting ran without the crash marker");
+            Ticks(500);
+            Require(!File.Exists(guard), "The crash marker stayed");
+        }, natives: NativeSupport.Available, gameNatives: true);
+        File.Delete(start);
+        File.WriteAllText(Path.Combine(install.Config, "ViseMenu.json"), """{"SavedInfiniteAmmo":true}""");
+        install.Run(() =>
+        {
+            MockHost.returns[exists] = [0];
+            Ticks(500);
+            Require(!File.Exists(guard), "The crash marker stayed without a player");
+            MockHost.returns[exists] = [1];
+            Ticks(1);
+            Require(File.Exists(guard), "Saved toggles were applied without the crash marker");
+        }, natives: NativeSupport.Available, gameNatives: true);
+        // A remembered toggle waits for the player too, and so does its marker.
+        File.Delete(Path.Combine(install.Config, "ViseMenu.json"));
+        const ulong proofs = 0x9076F4470511F663, vehicle = 0xE5D157829F6B52FE;
+        File.WriteAllText(start,
+            """{"version":1,"start_states":[{"row":"self/bulletproof","label":"Bulletproof","state":"ON"}]}""");
+        install.Run(() =>
+        {
+            MockHost.Watch.Add(proofs);
+            MockHost.returns[exists] = [0];
+            Ticks(500);
+            Require(MockHost.WatchedCalls.Count == 0 && !File.Exists(guard), "A start setting ran without a player");
+            MockHost.returns[exists] = [1];
+            Ticks(2);
+            Require(MockHost.WatchedCalls.Count > 0 && File.Exists(guard),
+                "A remembered toggle was applied without the crash marker");
+        }, natives: NativeSupport.Available, gameNatives: true);
+        // Vehicle toggles first act in a vehicle, however long that takes.
+        File.Delete(start);
+        File.WriteAllText(Path.Combine(install.Config, "ViseMenu.json"), """{"SavedVehicleGodMode":true}""");
+        install.Run(() =>
+        {
+            MockHost.returns[exists] = [1];
+            MockHost.returns[vehicle] = [0];
+            Ticks(500);
+            Require(!File.Exists(guard), "The crash marker stayed on foot");
+            MockHost.returns[vehicle] = [77, 1];
+            Ticks(1);
+            Require(File.Exists(guard), "A saved vehicle toggle met its first vehicle without the crash marker");
+        }, natives: NativeSupport.Available, gameNatives: true);
+        Console.WriteLine("PASS ViseMenu crash marker covers delayed toggles");
+    }
+
+    // A bridge reload stops the menu without a tick: the next instance switches off what was left on.
+    private static void CheckViseMenuReloadEffects()
+    {
+        const ulong ammo = 0xFC2FB742A0E6A6F3, fire = 0x080FFE81EDA3499E;
+        using var install = new Install();
+        install.Add("ViseMenu");
+        string handoff = "ViseMenu.Handoff|" + Path.GetFullPath(Path.Combine(install.Config, "ViseMenu"));
+        bool Recorded() => AppDomain.CurrentDomain.GetData(handoff) != null;
+        // A file where the menu once kept the record: no disk problem may lose it.
+        Directory.CreateDirectory(Path.Combine(install.Config, "ViseMenu", "reload.json"));
+        void Run(Action test) => install.Run(() =>
+        {
+            MockHost.Watch.UnionWith([ammo, fire]);
+            MockHost.Tick(0.125);
+            test();
+        }, natives: NativeSupport.Available, gameNatives: true);
+        Run(() =>
+        {
+            Press(F4);
+            SelectMenuLabel("Weapon");
+            Press(Enter);
+            SelectMenuLabel("Explosive Ammo");
+            Press(Enter);
+            SelectMenuLabel("Fire Ammo");
+            Press(Enter);
+            MockHost.Tick(0.125);
+            MockHost.WatchedCalls.Clear();
+        });
+        Require(Recorded() && MockHost.WatchedCalls.Count == 0, "Nothing was recorded for the next instance");
+        Run(() =>
+        {
+            MockHost.Tick(0.125);
+            Require(Watched(ammo, 0) && Watched(fire, 0), "Ammo cheats stayed on after a bridge reload");
+            Require(!Recorded(), "The record was not consumed");
+        });
+
+        const ulong collision = 0xF6BAC47309907DF6, destroy = 0x2802AEBAB1981F49, exists = 0x89B028FBEAC52BA8;
+        // The same for noclip and freecam: the next instance releases the entity and destroys the camera.
+        void Released(string menu, string row, ulong native, int enters = 1)
+        {
+            Run(() =>
+            {
+                // A camera that exists, and an entity with a position (count 2 makes it a vector).
+                MockHost.returns[exists] = [1];
+                MockHost.returns[0x6C660BB25792A0F9] = [0x3F8000003F800000, 0x3F800000];
+                MockHost.returns[0x158C3F087DC97878] = [200];
+                Press(F4);
+                SelectMenuLabel(menu);
+                Press(Enter);
+                SelectMenuLabel(row);
+                // The freecam row opens a page with its toggle selected.
+                for (int i = 0; i < enters; i++) Press(Enter);
+                MockHost.Tick(0.125);
+            });
+            Require(Recorded(), row + " was not recorded for the next instance");
+            install.Run(() =>
+            {
+                MockHost.returns[exists] = [1];
+                MockHost.Watch.Add(native);
+                MockHost.Tick(0.125);
+                Require(MockHost.WatchedCalls.Any(c => c.Hash == native), row + " stayed on after a bridge reload");
+            }, natives: NativeSupport.Available, gameNatives: true);
+        }
+        Released("Self Menu", "Noclip", collision);
+        Released("Camera", "Freecam", destroy, enters: 2);
+        Console.WriteLine("PASS ViseMenu switches ammo cheats, noclip and freecam off after a bridge reload");
+    }
+
+    // A mod's damaged settings file is copied aside before the manager writes over it.
+    private static void CheckViseMenuDamagedSettings()
+    {
+        using var install = new Install();
+        install.Add("ViseMenu");
+        Directory.CreateDirectory(install.Config);
+        string config = Path.Combine(install.Config, "ViseMenu.json");
+        File.WriteAllText(config, "{broken");
+        install.Run(() =>
+        {
+            MockHost.Tick(0.125);
+            Press(F4);
+            SelectMenuLabel("Settings");
+            Press(Enter);
+            SelectMenuLabel("Lock Game Input");
+            Press(Enter);
+            MockHost.Tick(0.125);
+        }, natives: NativeSupport.Available, gameNatives: true);
+        Require(File.ReadAllText(config) != "{broken" && File.ReadAllText(config + ".damaged") == "{broken",
+            "The damaged settings file was not kept");
+        // A repeated property is damage: neither value is taken, and the file is copied before a write.
+        const string twice = """{"SavedGodMode":false,"SavedGodMode":true}""";
+        void Change()
+        {
+            MockHost.Tick(0.125);
+            Press(F4);
+            SelectMenuLabel("Settings");
+            Press(Enter);
+            SelectMenuLabel("Lock Game Input");
+            Press(Enter);
+            MockHost.Tick(0.125);
+        }
+        File.WriteAllText(config, twice);
+        install.Run(Change, natives: NativeSupport.Available, gameNatives: true);
+        Require(File.ReadAllText(config + ".damaged2") == twice &&
+                !File.ReadAllText(config).Contains("\"SavedGodMode\": true"), "A repeated setting was accepted");
+        File.WriteAllText(config, """{"LaterSetting":{"a":1}}""");
+        install.Run(Change, natives: NativeSupport.Available, gameNatives: true);
+        Require(File.ReadAllText(config).Contains("LaterSetting") && File.ReadAllText(config).Contains("LockGameInput"),
+            "An unknown setting was dropped");
+        Console.WriteLine("PASS a damaged mod settings file keeps a recovery copy");
     }
 
     private static void CheckViseMenuScenarios()

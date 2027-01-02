@@ -170,7 +170,10 @@ internal sealed partial class ShellArea
         foreach (var item in menu.Items)
         {
             string help = item.Description.Length > 0 ? item.Description : menu.Description;
+            // Two items with one id cannot be told apart.
+            string? identity = menu.Items.Count(i => i.Id == item.Id) == 1 ? menu.Id + "/" + item.Id : null;
             if (item.IsToggle)
+            {
                 page.Toggle(item.Label, help, () => item.On, value =>
                 {
                     if (!Send(menu.Id, item.Id, "toggle", value)) _menu.Toast("Could not send command for " + item.Label);
@@ -180,6 +183,8 @@ internal sealed partial class ShellArea
                         _menu.Toast($"{item.Label} {(value ? "ON" : "OFF")}");
                     }
                 });
+                page.Rows[^1] = page.Rows[^1] with { Identity = identity };
+            }
             else
                 page.Action(item.Label, help, () =>
                 {

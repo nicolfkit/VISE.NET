@@ -192,6 +192,10 @@ internal sealed class NpcSpawner : IMenuArea
     private void Outfit(Page page, string suffix)
     {
         if (Entry(page, suffix, out int index) is not { } npc) return;
+        page.Action("Remove All Clothes",
+            "Removes all worn clothing slots while keeping or adding the modeled base anatomy parts when enabled.",
+            () => Strip(index, npc.Handle, new(ViseContext.Joaat("all_clothes"), "all_clothes", "All Clothes", "")),
+            badge: "ALL");
         foreach (var tag in Catalogs.WardrobeStripTags)
             page.Action("Remove " + tag.DisplayName, tag.Description, () => Strip(index, npc.Handle, tag), badge: tag.TagName);
     }
@@ -203,7 +207,7 @@ internal sealed class NpcSpawner : IMenuArea
         if (Live(index, expected) is not { } npc) return;
         if (Protected(npc.Handle) is { } reason) { _menu.Toast(reason); return; }
         string name = tag.DisplayName;
-        if (outfits.Strip(npc.Handle, tag.TagHash,
+        if (outfits.Strip(npc.Handle, tag.TagHash, outfits.BaseParts,
                 applied => _menu.Toast((applied ? "NPC outfit stripped: " : "NPC outfit removal failed: ") + name),
                 out var result, out var strip))
             _menu.Toast("NPC outfit removal queued: " + name);

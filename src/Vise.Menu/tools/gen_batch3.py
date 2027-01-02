@@ -6,7 +6,7 @@ import re
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = "2b9fe256:sdk/include/vise_story.hpp"
+SOURCE = "v1.3.0:sdk/include/vise_story.hpp"
 ROW = re.compile(r'\{0x([0-9A-F]{8})u, ("(?:[^"\\]|\\.)*"), ("(?:[^"\\]|\\.)*"), '
                  r'Category::(\w+), (\d), (true|false)\},')
 

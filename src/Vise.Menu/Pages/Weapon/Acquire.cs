@@ -7,7 +7,7 @@ using static ViseMenu.Data.Natives;
 
 namespace ViseMenu.Pages.Weapon;
 
-internal readonly record struct LoadoutWeapon(uint Key, string Name, uint Ammo);
+internal readonly record struct LoadoutWeapon(uint Key, string Name, uint Ammo, Attachment[]? Attachments = null);
 internal sealed record Kit(string Name, string Help, LoadoutWeapon[] Weapons);
 
 // Acquiring weapons one at a time through the inventory task, plus the catalogs, kits and loadouts.
@@ -70,6 +70,7 @@ internal sealed partial class WeaponArea
     {
         Areas.AddOrUpdate(_menu, this);
         if (!_menu.Calls.Available) return;
+        _menu.Dynamic("weap_customize", "CUSTOMIZE WEAPON", (page, _) => BuildCustomizer(page));
         _menu.Dynamic("weap_give", "ACQUIRE / EQUIP", (page, _) => BuildGive(page));
         _menu.Dynamic("weap_loadouts", "WEAPON LOADOUT PRESETS", (page, _) => BuildLoadouts(page));
         _menu.Dynamic("weap_cat_variants", "UNIQUE VARIANTS", (page, _) => BuildVariants(page));
@@ -82,6 +83,7 @@ internal sealed partial class WeaponArea
     {
         if (!_menu.Calls.Available) return;
         page.Submenu("Acquire / Equip Weapon", "Pick one weapon from the catalog.", "weap_give");
+        CustomizerRow(page);
         page.Submenu("Weapon Loadout Presets",
             _saved.Length > 0 ? $"4 presets and your saved loadout ({_saved.Length} weapons)." : "4 presets and a saved loadout.",
             "weap_loadouts");
@@ -91,6 +93,21 @@ internal sealed partial class WeaponArea
     }
 
     private bool Acquiring => _acquiring != null || _wanted.Count > 0;
+
+    // Before the carried weapons change: drops the queued weapons and attachments. False when the game
+    // still holds a give request, which could deliver afterwards.
+    internal bool ReleaseWeapons()
+    {
+        if (_giveTicket != 0 && _menu.Calls.Poll(_giveTicket, out _) == TaskResult.Pending)
+        {
+            _menu.Toast("Weapon request already pending");
+            return false;
+        }
+        CancelAcquire();
+        _jobs.Clear();
+        _removals.Clear();
+        return true;
+    }
 
     // One weapon when name is empty, else a named set that reports once at the end.
     internal bool Acquire(string name, params LoadoutWeapon[] weapons)
@@ -106,6 +123,10 @@ internal sealed partial class WeaponArea
             _menu.Toast("Player or natives unavailable");
             return false;
         }
+        // A set replaces what is being restored. A single weapon without parts drops its own.
+        if (name.Length > 0) _jobs.Clear();
+        else if (weapons[0].Attachments is not { Length: > 0 }) _jobs.RemoveAll(j => j.Weapon == weapons[0].Key);
+        foreach (var job in _jobs) job.Reselect = false;
         (_acquirePed, _kitName, _kitSize, _kitDone) = (ped, name, weapons.Length, 0);
         foreach (var weapon in weapons) _wanted.Enqueue(weapon);
         NextWeapon();
@@ -121,6 +142,11 @@ internal sealed partial class WeaponArea
     {
         Context.Call(SET_CURRENT_PED_WEAPON, ped, key, true, 0, false, false, 4);
         Request(ped, key);
+    }
+
+    internal void Reattach(NativeHandle ped, LoadoutWeapon weapon)
+    {
+        if (weapon.Attachments is { Length: > 0 } parts) Restore(ped, weapon.Key, weapon.Name, parts, true);
     }
 
     private void Finished(bool ok)
@@ -150,6 +176,7 @@ internal sealed partial class WeaponArea
         if (Owns(_acquirePed, weapon.Key))
         {
             Equip(_acquirePed, weapon.Key);
+            Reattach(_acquirePed, weapon);
             Say((weapon.Key == CoilShocker ? "Equip requested for " : "Equipped ") + weapon.Name);
             Finished(true);
             return;
@@ -212,6 +239,7 @@ internal sealed partial class WeaponArea
         if (Owns(ped, weapon.Key))
         {
             Equip(ped, weapon.Key);
+            Reattach(ped, weapon);
             Say(weapon.Key == CoilShocker ? "Acquired Coil Shocker. Equip requested." : "Acquired & equipped " + weapon.Name);
             Finished(true);
         }
@@ -294,7 +322,7 @@ internal sealed partial class WeaponArea
             found = Catalogs.WeaponCatalog.Where(w => Context.Call(HAS_PED_GOT_WEAPON, ped, w.Key, 0, false).Bool).ToList();
         // The held weapon always makes the cut.
         var saved = found.OrderByDescending(w => w.Key == active).Take(6)
-            .Select(w => new LoadoutWeapon(w.Key, w.Display, w.DefaultAmmo)).ToArray();
+            .Select(w => new LoadoutWeapon(w.Key, w.Display, w.DefaultAmmo, CaptureParts(ped, w.Key))).ToArray();
         if (saved.Length == 0)
         {
             _menu.Toast("No carried verified weapons found to save");
@@ -311,7 +339,7 @@ internal sealed partial class WeaponArea
             page.Action(preset.Name, preset.Help, () =>
             {
                 if (Acquiring) _menu.Toast("Weapon request already pending");
-                else
+                else if (ReleaseWeapons())
                 {
                     ClearSlots();
                     Acquire(preset.Name, preset.Weapons);
@@ -323,7 +351,7 @@ internal sealed partial class WeaponArea
         {
             if (_saved.Length == 0) _menu.Toast("No saved weapon loadout yet");
             else if (Acquiring) _menu.Toast("Weapon request already pending");
-            else
+            else if (ReleaseWeapons())
             {
                 ClearSlots();
                 Acquire("Saved Loadout", _saved.OrderBy(w => w.Key == _savedActive).ToArray());

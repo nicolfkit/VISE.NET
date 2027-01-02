@@ -53,6 +53,7 @@ internal sealed partial class WeaponArea : IMenuArea
     {
         _menu = menu;
         _ammo = AmmoToggles.Of(menu);
+        menu.OnHandoff(HandOver, Recover);
         var page = menu.Root(70, "weapon", "WEAPON MENU", "Weapon Menu",
             "Acquire/equip individual weapons, infinite ammo, fun guns.");
         RegisterAcquire();
@@ -126,7 +127,7 @@ internal sealed partial class WeaponArea : IMenuArea
         page.Action("Remove All Weapons", "Clears all carried weapon categories (Class 1, Shortarms, Longarms).", () =>
         {
             var ped = _menu.Player();
-            if (!ped.IsValid) return;
+            if (!ped.IsValid || !ReleaseWeapons()) return;
             for (int category = 1; category <= 3; category++)
                 Context.Call(REMOVE_ALL_PED_WEAPONS_OF_CATEGORY, ped, category);
             _menu.Toast("All weapons removed");
@@ -191,6 +192,9 @@ internal sealed partial class WeaponArea : IMenuArea
             Context.Call(SET_DAMAGE_MODIFIER_FOR_DAMAGE_TYPE, ped, type, multiplier);
     }
 
+    private NativeHandle _flagPed;
+    private PlayerResetFlags _flags;
+
     private void PlayerCheat(ulong native, bool wanted, ref bool applied)
     {
         if (!wanted && !applied) return;
@@ -201,10 +205,11 @@ internal sealed partial class WeaponArea : IMenuArea
     {
         _cooldown = Math.Max(0, _cooldown - seconds);
         TickAcquire(seconds);
+        TickAttachments(seconds);
         bool damage = _oneHit || Math.Abs(_damage - 1) > .001f;
         bool special = _teleportGun || _deleteGun || _launchGun || _explosionGun || _airstrikeGun;
         if (!_ammo.Infinite && !_ammo.NoReload && !_explosive && !_fire && !damage && !special && _refills.Count == 0 && !CannonBusy &&
-            !_infinitePed.IsValid && !_clipPed.IsValid && !_damagePed.IsValid && !_appliedExplosive && !_appliedFire &&
+            !_infinitePed.IsValid && !_clipPed.IsValid && !_damagePed.IsValid && !_appliedExplosive && !_appliedFire && _flags == 0 &&
             _longarm == 2 && _appliedLongarm == 2) return;
         var ped = _menu.Player();
         if (!ped.IsValid) return;
@@ -215,7 +220,11 @@ internal sealed partial class WeaponArea : IMenuArea
         PlayerCheat(SET_EXPLOSIVE_AMMO_CHEAT, _explosive, ref _appliedExplosive);
         PlayerCheat(SET_FORCE_PLAYER_CHEAT_FLAG, _fire, ref _appliedFire);
         var flags = (_explosive ? PlayerResetFlags.ExplosiveAmmo : 0) | (_fire ? PlayerResetFlags.FireAmmo : 0);
+        // A flag that went off, or a ped that is no longer ours, is cleared once.
+        var stale = _flagPed != ped ? _flags : _flags & ~flags;
+        if (stale != 0 && _menu.Exists(_flagPed)) _menu.Calls.ClearResetFlags(_flagPed, stale);
         if (flags != 0) _menu.Calls.SetResetFlags(ped, flags);
+        (_flagPed, _flags) = (ped, flags);
         if (CannonBusy) TickCannon(ped, seconds);
         if (_longarm != 2 || _appliedLongarm != 2) ApplyLongarm(ped);
         if (special) TickGuns(ped);
@@ -271,10 +280,35 @@ internal sealed partial class WeaponArea : IMenuArea
         if (_teleportGun) _menu.Entities.Teleport(_menu.Entities.MoveTarget(ped), impact + new Vector3(0, 0, 1));
     }
 
+    private void HandOver(Dictionary<string, ulong[]> state)
+    {
+        Menu.Record(state, "weapon.infinite", _infinitePed);
+        Menu.Record(state, "weapon.clip", _clipPed);
+        Menu.Record(state, "weapon.damage", _damagePed);
+        if (_appliedExplosive) state["weapon.explosive"] = [1];
+        if (_appliedFire) state["weapon.fire"] = [1];
+        if (_flags != 0) state["weapon.flags"] = [_flagPed.Low, _flagPed.High, (ulong)_flags];
+        if (_appliedLongarm != 2) state["weapon.longarm"] = [(ulong)_appliedLongarm];
+    }
+
+    // The next tick switches off whatever is not wanted any more.
+    private void Recover(IReadOnlyDictionary<string, ulong[]> state)
+    {
+        _infinitePed = Menu.Recorded(state, "weapon.infinite");
+        _clipPed = Menu.Recorded(state, "weapon.clip");
+        _damagePed = Menu.Recorded(state, "weapon.damage");
+        _appliedExplosive = state.ContainsKey("weapon.explosive");
+        _appliedFire = state.ContainsKey("weapon.fire");
+        if (state.TryGetValue("weapon.flags", out var f))
+            (_flagPed, _flags) = (new(f[0], f[1]), (PlayerResetFlags)f[2]);
+        if (state.TryGetValue("weapon.longarm", out var limit)) _appliedLongarm = (int)limit[0];
+    }
+
     public void Restore()
     {
         _refills.Clear();
         CancelAcquire();
+        CancelAttachments();
         RestoreCannon();
         if (!Context.CanInvokeNatives) return;
         var ped = _menu.Player();
@@ -283,6 +317,8 @@ internal sealed partial class WeaponArea : IMenuArea
         Follow(ref _damagePed, ped, false, SetDamage);
         PlayerCheat(SET_EXPLOSIVE_AMMO_CHEAT, false, ref _appliedExplosive);
         PlayerCheat(SET_FORCE_PLAYER_CHEAT_FLAG, false, ref _appliedFire);
+        if (_flags != 0 && _menu.Exists(_flagPed)) _menu.Calls.ClearResetFlags(_flagPed, _flags);
+        (_flagPed, _flags) = (default, 0);
         _longarm = 2;
         if (_appliedLongarm != 2 && ped.IsValid) ApplyLongarm(ped);
         _ammo.NoReload = false;

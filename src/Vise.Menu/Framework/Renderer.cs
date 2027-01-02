@@ -13,7 +13,8 @@ internal static class Renderer
         new((byte)(a.R + (b.R - a.R) * i / 15), (byte)(a.G + (b.G - a.G) * i / 15),
             (byte)(a.B + (b.B - a.B) * i / 15), a.A);
 
-    internal static void Draw(HudFrame f, Preferences s, Translator t, PreviewPanel? previews, string title, List<Row> rows, int index, string prompt, Favorites favorites)
+    internal static void Draw(HudFrame f, Preferences s, Translator t, PreviewPanel? previews, string title, List<Row> rows, int index, string prompt, Favorites favorites,
+        Func<Row, StartState?> mark, string? hint)
     {
         var p = Palette.For(s);
         float scale = s.Scale, width = s.Width * 1920 * scale;
@@ -85,6 +86,11 @@ internal static class Renderer
             if (row.Kind == RowKind.Toggle && row.Value!() == "ON")
                 color = selected ? p.SelectedToggle : p.Toggle;
             f.Text(right, textY, value, font, color, TextWeight.Semibold, TextAlign.Right, reserved);
+            // Start state: on looks like the toggle, save is amber, off is grey.
+            if (mark(row) is { } atStart)
+                f.Rect(right - reserved - 7 * scale, y + rowHeight / 2 - 4 * scale, 7 * scale, 7 * scale,
+                    atStart == StartState.On ? (selected ? p.SelectedToggle : p.Toggle)
+                    : atStart == StartState.Save ? new(232, 170, 40) : Muted, 4 * scale);
             if (row.Fraction != null)
                 f.Rect(x, y + rowHeight - 3 * scale, width * row.Fraction(), 3 * scale, p.Accent);
         }
@@ -101,7 +107,7 @@ internal static class Renderer
         if (split <= 0) split = help.Length;
         f.Text(left, y + 9 * scale, help[..split], 15 * scale, White, maxWidth: interior);
         f.Text(left, y + 27 * scale, help[split..].TrimStart(), 15 * scale, White, maxWidth: interior);
-        f.Text(left, y + 55 * scale, "Enter  Select     Backspace  Back     /  Search", 13 * scale, p.Accent,
+        f.Text(left, y + 55 * scale, hint ?? "Enter  Select     Backspace  Back     /  Search", 13 * scale, p.Accent,
             TextWeight.Semibold, maxWidth: interior);
     }
 

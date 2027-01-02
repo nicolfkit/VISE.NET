@@ -60,25 +60,65 @@ internal sealed partial class VehicleArea
 
     private IReadOnlyList<string> Favorites => _menu.Favorites.Items(FavoriteGroup);
 
-    private void Star(string model)
+    // A favorite is a model, or "model:0xPRESET" for one factory version of it.
+    private static string FavoriteKey(string model, uint preset) => preset == 0 ? model : $"{model}:0x{preset:X8}";
+
+    private static (string Model, uint Preset) Parts(string key)
     {
-        var key = new Favorite(FavoriteGroup, model);
-        if (!_menu.Favorites.Toggle(key)) _menu.Toast("Could not save favorites");
-        else _menu.Toast((_menu.Favorites.Contains(key) ? "Starred " : "Unstarred ") + DisplayName(model));
+        int colon = key.IndexOf(':');
+        return colon > 0 && VehicleModels.ParsePreset(key[(colon + 1)..], out uint preset)
+            ? (key[..colon], preset) : (key, 0);
     }
 
-    private static string DisplayName(string model) => VehicleModels.FindName(model)?.Display ?? model;
+    private static string DisplayName(string key)
+    {
+        var (model, preset) = Parts(key);
+        return preset != 0 && VehicleModels.Preset(preset) is { } known && known.Model == model ? known.Label
+            : VehicleModels.FindName(model)?.Display ?? model;
+    }
 
-    private void SpawnRow(Page page, string model, string display, uint preset = 0, string help = "")
+    private void Star(string key)
+    {
+        var favorite = new Favorite(FavoriteGroup, key);
+        if (!_menu.Favorites.Toggle(favorite)) _menu.Toast("Could not save favorites");
+        else _menu.Toast((_menu.Favorites.Contains(favorite) ? "Starred " : "Unstarred ") + DisplayName(key));
+    }
+
+    private void SpawnRow(Page page, string model, string display, uint preset = 0, string help = "", string? badge = null)
     {
         if (!VehicleModels.ParseSpawn(model, out ulong hash, out _, out _)) return;
+        string key = FavoriteKey(model, preset);
         if (help.Length == 0)
-            help = (preset != 0 ? $"{model}:0x{preset:X8} | Spawn '{model}' with its preset."
+            help = (preset != 0 ? $"{key} | Spawn '{model}' with its preset."
                 : $"Spawn '{model}'.") + " Left/Right, F7, or Gamepad X stars/unstars.";
-        page.Action(display, help, () => SpawnByName(model, display, factory: preset), badge: model,
-            secondary: () => Star(model), favorite: new Favorite(FavoriteGroup, model));
+        page.Action(display, help, () => SpawnByName(model, display, factory: preset), badge: badge ?? model,
+            secondary: () => Star(key), favorite: new Favorite(FavoriteGroup, key));
         page.Show(Picture.Vehicle(hash, preset != 0));
     }
+
+    private void FavoriteRow(Page page, string key)
+    {
+        var (model, preset) = Parts(key);
+        SpawnRow(page, model, DisplayName(key), preset);
+    }
+
+    // A model with factory versions opens its picker: stock, or one of the presets.
+    private void ModelRow(Page page, string model, string display)
+    {
+        int count = Catalogs.FactoryModels.FirstOrDefault(m => m.Model == model).Count;
+        if (count == 0)
+        {
+            SpawnRow(page, model, display);
+            return;
+        }
+        page.Rows.Add(new(display, model + " | Choose stock or factory preset. Left/Right, F7, or Gamepad X stars/unstars.",
+            RowKind.Submenu, () => count.ToString(), Target: "veh_versions_" + model,
+            Secondary: () => Star(model), Favorite: new Favorite(FavoriteGroup, model)));
+        page.Show(Picture.Vehicle(VehicleModels.Hash(model)));
+    }
+
+    private static bool CrossCategory(VehicleVariant variant) =>
+        VehicleModels.FindName(variant.Model)?.Category != variant.Category;
 
     private void BuildSpawner(Page page)
     {
@@ -86,13 +126,13 @@ internal sealed partial class VehicleArea
         if (favorites.Count > 0)
         {
             page.Section($"FAVORITES ({favorites.Count})");
-            foreach (var model in favorites.Take(5)) SpawnRow(page, model, DisplayName(model));
+            foreach (var key in favorites.Take(5)) FavoriteRow(page, key);
             page.Submenu($"Manage Favorites ({favorites.Count})", "Every starred vehicle.", "veh_favorites");
         }
         else page.Submenu("Favorite Vehicles (0)", "Star vehicles to pin them here.", "veh_favorites");
         page.Submenu($"Recently Spawned Vehicles ({_spawn.Recent.Count})", "The last vehicles you spawned.", "veh_recent");
         page.Submenu("Quick Search & Filter", "Filter the catalog by first letter, make and type.", "veh_search");
-        page.Submenu($"Factory Versions ({Catalogs.FactoryVersions.Count + 1})",
+        page.Submenu($"Factory Versions ({Catalogs.FactoryVersions.Count})",
             "Factory presets grouped by model.", "veh_versions");
         page.Submenu($"Standout & Named Variants ({Catalogs.VehicleVariants.Count})",
             "Named story and standout builds.", "veh_standout_variants");
@@ -106,7 +146,8 @@ internal sealed partial class VehicleArea
         page.Section($"VEHICLE CLASSES ({Catalogs.VehicleCategories.Count})");
         foreach (var category in Catalogs.VehicleCategories)
         {
-            int count = category.Count + Catalogs.VehicleVariants.Count(v => v.Category == category.Id);
+            int count = category.Count +
+                Catalogs.VehicleVariants.Count(v => v.Category == category.Id && CrossCategory(v));
             page.Submenu($"{category.Label} ({count})", category.Description, category.Id);
         }
     }
@@ -114,9 +155,11 @@ internal sealed partial class VehicleArea
     private void BuildCategory(Page page, VehicleCategoryInfo category)
     {
         foreach (var entry in Catalogs.VehicleCatalog)
-            if (entry.Category == category.Id) SpawnRow(page, entry.Model, entry.Display);
+            if (entry.Category == category.Id) ModelRow(page, entry.Model, entry.Display);
         foreach (var variant in Catalogs.VehicleVariants)
-            if (variant.Category == category.Id) SpawnRow(page, variant.Model, variant.Display, variant.PresetHash);
+            // A variant of a model listed here is in that model's picker.
+            if (variant.Category == category.Id && CrossCategory(variant))
+                SpawnRow(page, variant.Model, variant.Display, variant.PresetHash);
     }
 
     private void BuildFavorites(Page page)
@@ -127,7 +170,7 @@ internal sealed partial class VehicleArea
             else _menu.Toast("Enter or spawn a catalog vehicle first");
         });
         page.Section($"STARRED VEHICLES ({Favorites.Count})");
-        foreach (var model in Favorites) SpawnRow(page, model, DisplayName(model));
+        foreach (var key in Favorites) FavoriteRow(page, key);
         page.Section("MANAGE");
         page.Action("Clear All Favorites", "Removes every starred vehicle.", () =>
         {
@@ -175,7 +218,7 @@ internal sealed partial class VehicleArea
         return _domain switch
         {
             0 => true,
-            1 => _menu.Favorites.Contains(new(FavoriteGroup, entry.Model)),
+            1 => Favorites.Any(key => Parts(key).Model == entry.Model),
             _ => DomainCategories[_domain].Contains(entry.Category.Replace("veh_cat_", "", StringComparison.Ordinal))
         };
     }
@@ -189,8 +232,11 @@ internal sealed partial class VehicleArea
         if ((_letter | _make | _domain) != 0)
             page.Action("Reset All Filters", "Shows the whole catalog again.", () => _letter = _make = _domain = 0);
         var matches = Catalogs.VehicleCatalog.Where(Matches).ToList();
-        page.Section($"MATCHES ({matches.Count})");
-        foreach (var entry in matches) SpawnRow(page, entry.Model, entry.Display);
+        var variants = Catalogs.VehicleVariants.Where(v =>
+            Matches(new(v.Model, v.Display, v.Category, 0, false))).ToList();
+        page.Section($"MATCHES ({matches.Count + variants.Count})");
+        foreach (var entry in matches) ModelRow(page, entry.Model, entry.Display);
+        foreach (var variant in variants) SpawnRow(page, variant.Model, variant.Display, variant.PresetHash);
     }
 
     private void BuildVersions(Page page)
@@ -198,8 +244,7 @@ internal sealed partial class VehicleArea
         page.Action("Find Vehicle", "Search the models that have factory versions.", _menu.Search);
         foreach (var model in Catalogs.FactoryModels)
         {
-            int count = model.Count + (model.Model == "gauntlet4" ? 1 : 0);
-            page.Submenu($"{model.Display} ({count})", "Factory presets of " + model.Model + ".",
+            page.Submenu($"{model.Display} ({model.Count})", "Factory presets of " + model.Model + ".",
                 "veh_versions_" + model.Model);
             page.Show(Picture.Vehicle(VehicleModels.Hash(model.Model)));
         }
@@ -211,13 +256,8 @@ internal sealed partial class VehicleArea
         {
             if (model.Model != name) continue;
             page.Action("Filter Versions", "Search this model's factory versions.", _menu.Search);
-            SpawnRow(page, model.Model, model.Display);
-            var rope = Catalogs.DevilsRope;
-            bool hasRope = model.Model == "gauntlet4";
-            page.Section($"VERSIONS ({model.Count + (hasRope ? 1 : 0)})");
-            if (hasRope)
-                SpawnRow(page, model.Model, rope.Display, rope.Preset,
-                    "Spawn this factory preset. The picture shows the base model.");
+            SpawnRow(page, model.Model, model.Display, badge: "STOCK");
+            page.Section($"VERSIONS ({model.Count})");
             for (int i = model.First; i < model.First + model.Count; i++)
             {
                 var version = Catalogs.FactoryVersions[i];
@@ -395,7 +435,11 @@ internal sealed partial class VehicleArea
         page.Action("Quick-Spawn Top Favorite", "Spawns the first starred vehicle.", () =>
         {
             if (Favorites.Count == 0) _menu.Toast("No favorite vehicles pinned yet");
-            else SpawnByName(Favorites[0], DisplayName(Favorites[0]));
+            else
+            {
+                var (model, preset) = Parts(Favorites[0]);
+                SpawnByName(model, DisplayName(Favorites[0]), factory: preset);
+            }
         }, badge: Favorites.Count > 0 ? Favorites[0] : "None");
         page.Action("Pin / Unpin Current Vehicle to Favorites", "Toggles the vehicle you are in.", () =>
         {

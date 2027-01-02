@@ -98,20 +98,19 @@ internal sealed unsafe class GameMemory(ViseContext context, TargetImageInfo? im
             (region.Protect & 0x4C) != 0;
     }
 
-    // Strict counterpart of ReadHeap for following pointers: every byte must be heap data.
+    // A read that must lie in one committed region which can be read.
+    internal bool ReadCommitted<T>(ulong address, out T value) where T : unmanaged
+    {
+        value = default;
+        return Region(address, sizeof(T), out var region) && (region.Protect & 0xEE) != 0 && Read(address, out value);
+    }
+
+    // Strict counterpart of ReadHeap for following pointers: the whole record in one region of heap data.
     internal bool ReadRecord<T>(ulong address, out T value, params ReadOnlySpan<(ulong Base, ulong Size)> heaps)
         where T : unmanaged
     {
         value = default;
-        if (!Available || !Range(address, (ulong)sizeof(T))) return false;
-        for (ulong done = 0; done < (ulong)sizeof(T);)
-        {
-            ulong at = address + done;
-            if (!_os.Query(at, out var region) || at < region.Base || at - region.Base >= region.Size ||
-                !HeapData(region, at, heaps)) return false;
-            done += region.Size - (at - region.Base);
-        }
-        return Read(address, out value);
+        return Region(address, sizeof(T), out var region) && HeapData(region, address, heaps) && Read(address, out value);
     }
 
     // The write goes through only if the query made for it still shows heap data.

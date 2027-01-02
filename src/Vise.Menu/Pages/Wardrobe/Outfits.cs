@@ -29,6 +29,9 @@ internal sealed class Outfits : IMenuArea
         Instances.Add(menu, this);
     }
 
+    // Default to Modeled Base Parts, for the player and spawned NPCs alike.
+    internal bool BaseParts = true;
+
     internal bool Busy => _pending != null;
     internal bool BusyWith(NativeHandle ped) => _pending?.Ped == ped;
 
@@ -55,9 +58,9 @@ internal sealed class Outfits : IMenuArea
     }
 
     // True when the game wants the request polled: `done` then reports whether it was applied.
-    internal bool Strip(NativeHandle ped, uint tag, Action<bool> done, out TaskResult result, out OutfitStrip strip)
+    internal bool Strip(NativeHandle ped, uint tag, bool preserveBaseParts, Action<bool> done, out TaskResult result, out OutfitStrip strip)
     {
-        result = _menu.Calls.StripOutfit(ped, tag, out strip);
+        result = _menu.Calls.StripOutfit(ped, tag, preserveBaseParts, out strip);
         if (!strip.RequestPending) return false;
         _pending = new(ped, strip, done);
         _elapsed = 0;

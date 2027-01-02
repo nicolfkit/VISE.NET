@@ -82,8 +82,9 @@ internal sealed partial class SelfArea
         }
 
         bool Down(int key) => !_menu.Open && Context.IsKeyDown(key);
-        bool w = Down('W'), a = Down('A'), s = Down('S'), d = Down('D'), space = Down(32), ctrl = Down(17),
-            land = Down('X'), attack = Down('R');
+        bool Flight(int key) => !_menu.Open && _menu.FlightDown(key);
+        bool w = Flight('W'), a = Flight('A'), s = Flight('S'), d = Flight('D'), space = Down(32), ctrl = Down(17),
+            land = Flight('X'), attack = Down('R');
         var sense = new L.Sense
         {
             Forward = (w ? 1 : 0) - (s ? 1 : 0),

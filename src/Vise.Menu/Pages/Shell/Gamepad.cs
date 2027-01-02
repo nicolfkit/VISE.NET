@@ -63,7 +63,7 @@ internal sealed partial class ShellArea
         ushort pressed = (ushort)(buttons & ~_buttons);
         _buttons = buttons;
         var combo = Combos[_combo];
-        bool chord = (buttons & combo.Modifier) != 0 && (buttons & combo.Key) != 0;
+        bool chord = _gamepadShortcut && (buttons & combo.Modifier) != 0 && (buttons & combo.Key) != 0;
         if (chord && (pressed & (combo.Modifier | combo.Key)) != 0)
         {
             _suppressed = combo.Key;
@@ -91,7 +91,7 @@ internal sealed partial class ShellArea
         {
             // Shoulders held for the open chord do not page.
             if ((buttons & button) == 0 || (_suppressed & button) != 0 ||
-                button == combo.Modifier && (buttons & combo.Key) != 0)
+                _gamepadShortcut && button == combo.Modifier && (buttons & combo.Key) != 0)
             {
                 _repeat.Remove(button);
                 return;
@@ -109,6 +109,8 @@ internal sealed partial class ShellArea
                 return;
             }
             _repeat[button] = repeat ? .075 : .35;
+            // A button held since before the menu opened was not pressed for it.
+            repeat |= (pressed & button) == 0 && steps == 1;
             for (int i = 0; i < steps && _menu.Open; i++) _menu.Key(new(key), repeat);
         }
     }

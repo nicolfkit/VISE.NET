@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 LANGUAGES = ["de", "es", "fr", "pt-BR", "ru", "tr", "vi"]
-revision = sys.argv[1] if len(sys.argv) > 1 else "v1.2.0"
+revision = sys.argv[1] if len(sys.argv) > 1 else "v1.3.0"
 data = Path(__file__).resolve().parent.parent / "Data"
 
 for code in LANGUAGES:

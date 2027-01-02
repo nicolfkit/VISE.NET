@@ -82,6 +82,15 @@ void copy_text(const std::string& from, char* to, int32_t capacity) {
     to[n] = '\0';
 }
 
+// A GUID as upstream passes it to natives: four aligned words.
+struct alignas(16) Guid {
+    uint64_t words[4]{};
+    Guid() = default;
+    explicit Guid(const vm_guid* g) : words{g ? g->lo : 0u, g ? g->hi : 0u} {}
+    bool empty() const { return words[0] == 0u && words[1] == 0u; }
+    vm_guid flat() const { return {words[0], words[1]}; }
+};
+
 template <typename Submit>
 int32_t submit(uint64_t* ticket, Submit&& send) noexcept {
     if (ticket) *ticket = 0;
@@ -197,6 +206,7 @@ uint32_t vm_capabilities(void) {
         if (scarlett::plate_writer_ready()) caps |= VM_CAP_PLATE;
         if (scarlett::vehicle_stance_supported()) caps |= VM_CAP_STANCE;
         if (scarlett::firstperson_native_supported()) caps |= VM_CAP_FIRST_PERSON;
+        if (scarlett::inventory_child_add_ready()) caps |= VM_CAP_ATTACHMENTS;
         return caps;
     });
 }
@@ -223,7 +233,8 @@ int32_t vm_spawn(const vm_spawn_request* r, uint64_t* ticket) {
         case VM_SPAWN_PED:
             return scarlett::submit_ped_create_task(inv, r->model, pos, r->heading, task, &why);
         case VM_SPAWN_VEHICLE:
-            return scarlett::submit_vehicle_create_task(inv, r->model, pos, r->heading, task, &why);
+            return scarlett::submit_vehicle_create_task(inv, r->model, pos, r->heading, task, &why,
+                                                        (r->flags & VM_SPAWN_PRESET_HASH) != 0u);
         case VM_SPAWN_OBJECT:
             return scarlett::submit_object_create_task(inv, r->model, pos, r->dynamic != 0,
                                                        r->force_object != 0, r->flags, task, &why);
@@ -293,6 +304,18 @@ int32_t vm_weapon_acquire(const vm_handle* ped, uint32_t weapon_key, uint32_t am
 int32_t vm_reset_flags(const vm_handle* ped, uint32_t flags) {
     return guarded<int32_t>(VM_UNAVAILABLE, [&] {
         return done(scarlett::apply_player_reset_flags(handle(ped), static_cast<uint8_t>(flags)));
+    });
+}
+
+int32_t vm_clear_reset_flags(const vm_handle* ped, uint32_t flags) {
+    return guarded<int32_t>(VM_UNAVAILABLE, [&] {
+        return done(scarlett::clear_player_reset_flags(handle(ped), static_cast<uint8_t>(flags)));
+    });
+}
+
+int32_t vm_personality_override(const vm_handle* ped, uint32_t personality) {
+    return guarded<int32_t>(VM_UNAVAILABLE, [&] {
+        return done(scarlett::apply_player_personality_override(handle(ped), personality));
     });
 }
 
@@ -387,13 +410,14 @@ int32_t vm_remove_categories(const vm_handle* ped, const uint32_t* categories, i
     });
 }
 
-int32_t vm_strip_outfit(const vm_handle* ped, uint32_t tag, vm_strip_result* result) {
+int32_t vm_strip_outfit(const vm_handle* ped, uint32_t tag, int32_t preserve_base_parts,
+                        vm_strip_result* result) {
     if (result) *result = {};
     return guarded<int32_t>(VM_UNAVAILABLE, [&]() -> int32_t {
         if (!result) return VM_FAILED;
-        const auto r = scarlett::strip_ped_outfit_slot(state().inv, handle(ped), tag);
+        const auto r = scarlett::strip_ped_outfit_slot(state().inv, handle(ped), tag, preserve_base_parts != 0);
         *result = {r.ped_is_protag, r.collection_ready, r.request_pending, r.knocked_props,
-                   r.removed, r.collection, r.request_lo, r.request_hi};
+                   r.removed, r.collection, r.request_lo, r.request_hi, r.base_parts_applied};
         return done(r.collection_ready);
     });
 }
@@ -403,6 +427,131 @@ int32_t vm_outfit_items(const vm_handle* ped, uint32_t* items, int32_t capacity)
         std::vector<uint32_t> found;
         if (!scarlett::read_live_ped_outfit_items(state().inv, handle(ped), found)) return -1;
         return copy_out(found, items, capacity);
+    });
+}
+
+int32_t vm_ensure_base_parts(const vm_handle* ped, int32_t need_top, int32_t need_bottom) {
+    return guarded<int32_t>(VM_UNAVAILABLE, [&] {
+        return done(scarlett::ensure_ped_modeled_base_parts(state().inv, handle(ped), need_top != 0,
+                                                            need_bottom != 0));
+    });
+}
+
+int32_t vm_weapon_customizer(const vm_handle* ped, vm_weapon_info* info, vm_weapon_mod* mods, int32_t capacity) {
+    if (info) *info = {};
+    return guarded<int32_t>(-1, [&]() -> int32_t {
+        if (!info) return -1;
+        const auto snap = scarlett::inspect_current_weapon_customizer(state().inv, handle(ped));
+        info->weapon_key = snap.weapon_key;
+        info->receiver_key = snap.receiver_key;
+        info->weapon_guid = {snap.weapon_guid[0], snap.weapon_guid[1]};
+        info->attach_parent_guid = {snap.attach_parent_guid[0], snap.attach_parent_guid[1]};
+        info->has_weapon = snap.has_weapon;
+        info->has_guid = snap.has_guid;
+        info->has_attach_parent_guid = snap.has_attach_parent_guid;
+        info->has_object = snap.has_object;
+        copy_text(snap.weapon_name, info->name, static_cast<int32_t>(sizeof(info->name)));
+        const int32_t count = mods ? std::min(static_cast<int32_t>(snap.options.size()), std::max(capacity, 0)) : 0;
+        for (int32_t i = 0; i < count; ++i) {
+            const auto& from = snap.options[static_cast<size_t>(i)];
+            auto& to = mods[i];
+            to = {from.item_hash, from.slot_hash, from.category_hash, from.owned, from.worn, from.mounted, {}, {}};
+            copy_text(from.name, to.name, static_cast<int32_t>(sizeof(to.name)));
+            copy_text(from.category_name, to.category_name, static_cast<int32_t>(sizeof(to.category_name)));
+        }
+        return count;
+    });
+}
+
+int32_t vm_capture_attachments(const vm_handle* ped, uint32_t weapon_key, int32_t is_active,
+                               vm_attachment* attachments, int32_t capacity) {
+    return guarded<int32_t>(-1, [&] {
+        const auto found =
+            scarlett::capture_ped_weapon_attachments(state().inv, handle(ped), weapon_key, is_active != 0);
+        std::vector<vm_attachment> flat;
+        for (const auto& a : found) flat.push_back({a.item_hash, a.slot_hash});
+        return copy_out(flat, attachments, capacity);
+    });
+}
+
+int32_t vm_weapon_guid(const vm_handle* ped, int32_t inventory, uint32_t weapon_key, int32_t is_active,
+                       vm_guid* guid) {
+    if (guid) *guid = {};
+    return guarded<int32_t>(VM_UNAVAILABLE, [&]() -> int32_t {
+        Guid found;
+        if (!guid || !scarlett::resolve_ped_weapon_guid(state().inv, handle(ped), inventory, weapon_key,
+                                                        is_active != 0, found.words)) {
+            return VM_FAILED;
+        }
+        *guid = found.flat();
+        return VM_COMPLETE;
+    });
+}
+
+int32_t vm_attach_parent(int32_t inventory, const vm_guid* weapon, uint32_t item, vm_guid* parent,
+                         uint32_t* receiver_item, int32_t* is_receiver) {
+    if (parent) *parent = {};
+    if (receiver_item) *receiver_item = 0u;
+    if (is_receiver) *is_receiver = 0;
+    return guarded<int32_t>(VM_UNAVAILABLE, [&]() -> int32_t {
+        const Guid of(weapon);
+        Guid found;
+        uint32_t receiver = 0u;
+        bool is = false;
+        if (!parent || !scarlett::resolve_weapon_attach_parent_guid(state().inv, inventory, of.words, item,
+                                                                    found.words, &receiver, &is)) {
+            return VM_FAILED;
+        }
+        *parent = found.flat();
+        if (receiver_item) *receiver_item = receiver;
+        if (is_receiver) *is_receiver = is;
+        return VM_COMPLETE;
+    });
+}
+
+int32_t vm_find_child(int32_t inventory, const vm_guid* parent, uint32_t item, vm_guid* child, int32_t* worn) {
+    if (child) *child = {};
+    if (worn) *worn = 0;
+    return guarded<int32_t>(VM_UNAVAILABLE, [&]() -> int32_t {
+        const Guid of(parent);
+        Guid found;
+        bool on = false;
+        if (!child ||
+            !scarlett::find_inventory_child_guid(state().inv, inventory, of.words, item, found.words, &on)) {
+            return VM_FAILED;
+        }
+        *child = found.flat();
+        if (worn) *worn = on;
+        return VM_COMPLETE;
+    });
+}
+
+int32_t vm_attachment_add(const vm_handle* ped, const vm_guid* parent, uint32_t item, uint32_t slot) {
+    return guarded<int32_t>(VM_UNAVAILABLE, [&]() -> int32_t {
+        if (!scarlett::inventory_child_add_ready()) return VM_UNAVAILABLE;
+        const Guid of(parent);
+        return done(scarlett::submit_inventory_child_item(handle(ped), of.words, item, slot));
+    });
+}
+
+int32_t vm_equip_item(int32_t inventory, const vm_guid* item, int32_t equip, uint32_t reason) {
+    return guarded<int32_t>(VM_UNAVAILABLE, [&]() -> int32_t {
+        const Guid of(item);
+        if (of.empty() || inventory == 0 || inventory == -1) return VM_FAILED;
+        return done(scarlett::is_valid_inventory_tx(
+            scarlett::set_wardrobe_guid_equipped(state().inv, inventory, of.words, equip != 0, reason)));
+    });
+}
+
+int32_t vm_weapon_components(const vm_handle* ped, int32_t inventory, const vm_guid* weapon, int32_t is_active,
+                             int32_t add, const uint32_t* hashes, int32_t count) {
+    return guarded<int32_t>(VM_UNAVAILABLE, [&]() -> int32_t {
+        if (!hashes || count <= 0) return VM_FAILED;
+        const Guid of(weapon);
+        const std::vector<uint32_t> list(hashes, hashes + std::min(count, 16));
+        const auto change = add != 0 ? scarlett::apply_weapon_object_components
+                                     : scarlett::remove_weapon_object_components;
+        return done(change(state().inv, handle(ped), inventory, of.words, is_active != 0, list));
     });
 }
 

@@ -40,6 +40,7 @@ internal sealed class Camera : IMenuArea
         _motion = Motion.Of(menu);
         _motion.StopFreecam = StopFreecam;
         _motion.StopFirstPerson = StopFirstPerson;
+        menu.OnHandoff(HandOver, Recover);
         var page = menu.Root(90, "camera", "CAMERA & FREECAM", "Camera & Freecam", "First-person view, freecam and photo mode.");
 
         page.Section("FIRST-PERSON VIEW");
@@ -68,8 +69,14 @@ internal sealed class Camera : IMenuArea
         page.Submenu("Freecam / Photo Mode", "Speed presets, roll, and photo mode environment.", "camera_freecam");
         page.Toggle("Freecam", "Detached camera: WASD move, arrows or IJKL look, Space/E up, Ctrl/Q down, Shift fast, Alt slow.",
             () => _motion.Freecam, SetFreecam);
+        page.Choice("Flight Keys",
+            "Keyboard layout of the noclip and freecam movement keys. Auto follows your Windows keyboard.",
+            KeyLayout.Names, () => _menu.Settings.FlightKeysIndex, i => _menu.Settings.FlightKeys = KeyLayout.Names[i]);
         page.Slider("Freecam Speed Scale", "Multiplies the freecam flight speed.", () => _speedMultiplier,
             v => _speedMultiplier = v, .25f, 5, .25f, "0.00x");
+        page.Choice("Flight Keys",
+            "Keyboard layout of the noclip and freecam movement keys. Auto follows your Windows keyboard.",
+            KeyLayout.Names, () => _menu.Settings.FlightKeysIndex, i => _menu.Settings.FlightKeys = KeyLayout.Names[i]);
         page.Slider("Freecam Speed", "Base freecam flight speed in meters per second.", () => _speed, v => _speed = v, 5, 150, 5);
         page.Slider("Freecam FOV", "Freecam field of view.", () => _fov, v => _fov = v, 20, 120, 2);
         page.Slider("Look Sensitivity", "Keyboard look speed in degrees per second.", () => _lookSpeed,
@@ -349,10 +356,11 @@ internal sealed class Camera : IMenuArea
             int Key(int vk, bool allowed = true) => allowed && Context.IsKeyDown(vk) ? 1 : 0;
             lookPitch = Math.Min(1, Key('I') + Key(38, closed)) - Math.Min(1, Key('K') + Key(40, closed));
             lookYaw = Math.Min(1, Key('J') + Key(37, closed)) - Math.Min(1, Key('L') + Key(39, closed));
-            forwardInput = Key('W') - Key('S');
-            rightInput = Key('D') - Key('A');
-            up = Math.Min(1, Key(32) + Key('E')) - Math.Min(1, Key(17) + Key('Q'));
-            roll = Key('X', closed) - Key('Z', closed);
+            int Flight(int letter, bool allowed = true) => allowed && _menu.FlightDown(letter) ? 1 : 0;
+            forwardInput = Flight('W') - Flight('S');
+            rightInput = Flight('D') - Flight('A');
+            up = Math.Min(1, Key(32) + Flight('E')) - Math.Min(1, Key(17) + Flight('Q'));
+            roll = Flight('X', closed) - Flight('Z', closed);
             if (Key('R') == 1) _roll = _appliedRoll = _rotation.Y = 0;
             sprint = Context.IsKeyDown(16);
             slow = Context.IsKeyDown(18);
@@ -419,6 +427,30 @@ internal sealed class Camera : IMenuArea
         Context.Call(SET_CAM_COORD, _eyes, eye, false);
         Context.Call(SET_CAM_ROT, _eyes, rotation, 2, false);
         if (MathF.Abs(fov - _appliedPersonFov) > .01f) Context.Call(SET_CAM_FOV, _eyes, _appliedPersonFov = fov);
+    }
+
+    private void HandOver(Dictionary<string, ulong[]> state)
+    {
+        if (_freecam >= 0) state["camera.freecam"] = [(ulong)_freecam];
+        if (_eyes >= 0) state["camera.eyes"] = [(ulong)_eyes];
+        Menu.Record(state, "camera.frozen", _frozen);
+        if (_hudHidden) state["camera.hud"] = [1];
+        if (_timeFrozen) state["camera.time"] = [1];
+        if (_shake != 1) state["camera.shake"] = [1];
+    }
+
+    private void Recover(IReadOnlyDictionary<string, ulong[]> state)
+    {
+        _freecam = state.TryGetValue("camera.freecam", out var free) ? (int)free[0] : -1;
+        _eyes = state.TryGetValue("camera.eyes", out var eyes) ? (int)eyes[0] : -1;
+        _frozen = Menu.Recorded(state, "camera.frozen");
+        _hudHidden = state.ContainsKey("camera.hud");
+        _timeFrozen = state.ContainsKey("camera.time");
+        DestroyEyes();
+        StopFreecam();
+        if (_hudHidden) SetHudHidden(false);
+        if (_timeFrozen) SetTimeFrozen(false);
+        if (state.ContainsKey("camera.shake")) Context.Call(SET_GAMEPLAY_CAM_SHAKE_AMPLITUDE, 1f);
     }
 
     public void Restore()

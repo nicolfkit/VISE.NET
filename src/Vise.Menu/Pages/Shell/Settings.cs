@@ -4,6 +4,33 @@ namespace ViseMenu.Pages.Shell;
 
 internal sealed partial class ShellArea
 {
+    private void StartPage(Page page)
+    {
+        page.Action("Add a Toggle",
+            "Highlight any toggle in the menu and press F7 (X) to choose what happens to it at every start.", () => { });
+        page.Action("Reset All", "Puts every toggle back to its default.", () =>
+        {
+            if (_menu.Starts.Reset()) _menu.Toast("Start settings reset");
+        }, confirm: true);
+        var entries = _menu.Starts.Entries;
+        page.Section("MENU TOGGLES");
+        foreach (var (row, label) in StartStates.Remembered) Add(row, label, 1);
+        foreach (var e in entries.Where(e => !StartStates.IsRemembered(e.Row) && !StartStates.IsExtension(e.Row)).ToArray())
+            Add(e.Row, e.Label, 1);
+        var mods = entries.Where(e => StartStates.IsExtension(e.Row)).ToArray();
+        if (mods.Length > 0) page.Section("MOD TOGGLES");
+        foreach (var e in mods) Add(e.Row, e.Label, 0);
+
+        void Add(string row, string label, int first)
+        {
+            string[] names = ["LEAVE", "OFF", "ON", "SAVE"];
+            page.Choice(label, "OFF: always off. ON: always on. SAVE: the way you left it. LEAVE: the mod decides.",
+                names[first..], () => (int)_menu.Starts.StateOf(row) - first,
+                i => _menu.ChooseStart(row, label, (StartState)(i + first),
+                    _menu.Starts.Entries.FirstOrDefault(e => e.Row == row)?.Target));
+        }
+    }
+
     private void RegisterSettings()
     {
         var s = _menu.Settings;
@@ -16,6 +43,7 @@ internal sealed partial class ShellArea
                 var languages = _menu.Translator.Languages;
                 int index = Math.Max(0, languages.FindIndex(l => l.Code == s.Language));
                 s.Language = languages[(index + (d == 0 ? 1 : d) + languages.Count) % languages.Count].Code;
+                Menu.ShareLanguage(s.Language);
                 _menu.Toast("Language: " + languages.First(l => l.Code == s.Language).Name);
             }));
         page.Action("Reload Locale Files", "Reads the .json files in the menu's locales folder again.", () =>
@@ -79,6 +107,14 @@ internal sealed partial class ShellArea
                 SaveOptions();
                 _menu.Toast(v ? "Gamepad Nav ON" : "Gamepad Nav OFF");
             });
+            page.Toggle("Gamepad Open Shortcut",
+                "Allows the controller button chord to open and close the menu. Off, open it with the keyboard and browse with the pad.",
+                () => _gamepadShortcut, v =>
+                {
+                    _gamepadShortcut = v;
+                    SaveOptions();
+                    _menu.Toast(v ? "Gamepad Shortcut ON" : "Gamepad Shortcut OFF");
+                });
             page.Choice("Gamepad Open Combo", "Controller button chord to open or hide the menu.",
                 Combos.Select(c => c.Label).ToArray(), () => _combo, i =>
                 {
@@ -91,20 +127,20 @@ internal sealed partial class ShellArea
         page.Submenu("Diagnostics", "Plugin performance timings and live telemetry diagnostics.", "settings_diagnostics");
 
         page.Section("PERSISTENCE");
-        page.Toggle("Persist Core Gameplay Toggles", "Auto-saves God Mode, Never Wanted, Infinite Ammo, Infinite Focus, Vehicle God Mode, and Seatbelt across restarts.",
-            () => s.PersistToggles, v =>
-            {
-                s.PersistToggles = v;
-                _menu.Toast(v ? "Core toggles will persist across launches" : "Core toggles will NOT persist");
-            });
+        page.Submenu("At Start",
+            "What happens to your toggles at every start: always on, always off, or the way you left them.",
+            "settings_start");
+        _menu.Dynamic("settings_start", "AT START", (start, _) => StartPage(start));
         page.Action("Reset Settings to Defaults", "Restores default theme, layout, hotkeys and HUD options (preserves saved spots).",
             () =>
             {
                 s.Reset();
+                bool starts = _menu.Starts.Reset();
                 (_telemetry, _perf, _gamepad, _pipeEnabled, _speedometer, _combo) = (false, false, true, false, 0, 0);
+                _gamepadShortcut = true;
                 foreach (var key in _quick) key.Choice = 0;
                 SaveOptions();
-                _menu.Toast("Settings reset to defaults");
+                _menu.Toast(starts ? "Settings reset to defaults" : "Could not reset the start settings");
             }, confirm: true);
 
         void Hotkey(QuickKey key) => page.Choice(key.Label, key.Help, Preferences.WaypointKeys, () => key.Choice, i =>

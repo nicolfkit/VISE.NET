@@ -29,6 +29,9 @@ internal sealed class ModelMorph : IMenuArea
     private int _seat = -2;
     private double _elapsed;
     private string _label = "";
+    // The protagonist's personality, and the worn ped's own kind and relationship group.
+    private uint _personality, _relationship;
+    private bool _human;
     private ulong? _writes;
     private bool _warnedSave;
 
@@ -44,7 +47,12 @@ internal sealed class ModelMorph : IMenuArea
         _menu = menu;
         Instances.Add(menu, this);
         _spawn = new(menu);
-        _protect = menu.Store.Read(SettingsFile, root => root.GetProperty("save_protection").GetBoolean(), true);
+        menu.OnHandoff(HandOver, Recover);
+        _protect = menu.Store.Read(SettingsFile, root =>
+        {
+            JsonStore.Only(root, "save_protection");
+            return root.GetProperty("save_protection").GetBoolean();
+        }, true);
     }
 
     internal bool Protect
@@ -189,7 +197,16 @@ internal sealed class ModelMorph : IMenuArea
             _originalModel = C.Call(GET_ENTITY_MODEL, old).Low;
             _originalCharacter = CurrentCharacter() is var c && c is Jason or Lucia ? c : CharacterFor(_originalModel);
         }
-        if (!C.Call(CHANGE_PLAYER_TO_PED, 0, ped, true, false, false).Bool)
+        if (_personality == 0 && _menu.Exists(_original))
+            _personality = C.Call(GET_PED_PERSONALITY, _original).UInt32;
+        _human = C.Call(IS_PED_HUMAN, ped).Bool;
+        // Others keep treating this body as what it was.
+        _relationship = _menu.Exists(_source) ? C.Call(GET_PED_RELATIONSHIP_GROUP_HASH, _source).UInt32 : 0;
+        if (_relationship == 0) _relationship = C.Call(GET_PED_RELATIONSHIP_GROUP_HASH, ped).UInt32;
+        if (_relationship == 0) _relationship = C.Call(GET_PED_RELATIONSHIP_GROUP_DEFAULT, ped).UInt32;
+        KeepPlayerMoves(ped);
+        // The NPC's own tasks are dropped so that the player's combat controls take over.
+        if (!C.Call(CHANGE_PLAYER_TO_PED, 0, ped, false, false, false).Bool)
         {
             DeletePed(ped);
             if (_temps.Count == 0 && _original == old) Forget();
@@ -240,11 +257,37 @@ internal sealed class ModelMorph : IMenuArea
         C.Call(SET_ENTITY_DYNAMIC, _new, true);
         C.Call(SET_ENTITY_HAS_GRAVITY, _new, true);
         _menu.Calls.SetVisible(_new, true);
+        if (_new != _original) AfterMorph(_new);
         _new = default;
         _warnedSave = false;
         _writes = null;
         _menu.Toast($"Morphed into {_label}" + (_protect ? ". Restore your protagonist before saving." : ""));
         _menu.Refresh();
+    }
+
+    // A human body gets the protagonist's personality, so that holding guns and fighting look as before.
+    private void KeepPlayerMoves(NativeHandle ped)
+    {
+        if (_human && _personality != 0 && _menu.Calls.OverridePersonality(ped, _personality) != TaskResult.Complete)
+            C.Call(SET_PED_PERSONALITY, ped, _personality);
+    }
+
+    private void AfterMorph(NativeHandle ped)
+    {
+        const uint PlayerGroup = 0x6F0783F5;
+        const int DisableMelee = 25, KeepGroup = 31, BlockWeaponSwitching = 197;
+        if (_human)
+        {
+            KeepPlayerMoves(ped);
+            C.Call(SET_PED_CONFIG_FLAG, ped, DisableMelee, false);
+            C.Call(SET_PED_CONFIG_FLAG, ped, BlockWeaponSwitching, false);
+            C.Call(CLEAR_PED_MELEE_ACTION_DISABLE_FLAGS, ped, ulong.MaxValue);
+            C.Call(SET_PED_FLEE_ATTRIBUTES, ped, 0, false);
+        }
+        if (_relationship == 0 || _relationship == PlayerGroup) return;
+        C.Call(SET_PED_RELATIONSHIP_GROUP_HASH, ped, _relationship);
+        C.Call(SET_PED_RELATIONSHIP_GROUP_DEFAULT, ped, _relationship);
+        C.Call(SET_PED_CONFIG_FLAG, ped, KeepGroup, true);
     }
 
     // Drops freeze and collision locks left by script threads.
@@ -297,6 +340,7 @@ internal sealed class ModelMorph : IMenuArea
         _original = default;
         _originalModel = 0;
         _originalCharacter = 0;
+        _personality = 0;
         _hidden = false;
     }
 
@@ -410,18 +454,39 @@ internal sealed class ModelMorph : IMenuArea
     public void Restore()
     {
         _spawn.Cancel();
-        if (C.CanInvokeNatives)
-        {
-            if (_switching && _menu.Player() == _new) _temps.Add(_new);
-            else if (_switching) DeletePed(_new);
-            if (_original.IsValid) Restore(true);
-            var player = _menu.Player();
-            foreach (var temp in _temps)
-                if (temp != player && temp != _original) DeletePed(temp);
-        }
+        if (_switching && (!C.CanInvokeNatives || _menu.Player() == _new)) _temps.Add(_new);
+        else if (_switching) DeletePed(_new);
         _switching = false;
+        // Without a tick, or when the switch back fails, everything is kept for the next instance.
+        if (C.CanInvokeNatives && (!_original.IsValid || Restore(true))) Discard();
+        Instances.Remove(_menu);
+    }
+
+    // Deletes the bodies worn before and forgets the protagonist, which is the player again.
+    private void Discard()
+    {
+        var player = _menu.Player();
+        foreach (var temp in _temps)
+            if (temp != player && temp != _original) DeletePed(temp);
         _temps.Clear();
         Forget();
-        Instances.Remove(_menu);
+    }
+
+    private void HandOver(Dictionary<string, ulong[]> state)
+    {
+        if (!_original.IsValid && _temps.Count == 0) return;
+        Menu.Record(state, "morph.original", _original);
+        state["morph.worn"] = [_originalModel, _originalCharacter, _personality, _hidden ? 1UL : 0];
+        state["morph.temps"] = _temps.SelectMany(t => new[] { t.Low, t.High }).ToArray();
+    }
+
+    private void Recover(IReadOnlyDictionary<string, ulong[]> state)
+    {
+        if (!state.TryGetValue("morph.worn", out var worn) || !state.TryGetValue("morph.temps", out var temps)) return;
+        _original = Menu.Recorded(state, "morph.original");
+        (_originalModel, _originalCharacter, _personality, _hidden) =
+            (worn[0], (uint)worn[1], (uint)worn[2], worn[3] != 0);
+        for (int i = 0; i + 1 < temps.Length; i += 2) _temps.Add(new(temps[i], temps[i + 1]));
+        if (!_original.IsValid || Restore(true)) Discard();
     }
 }

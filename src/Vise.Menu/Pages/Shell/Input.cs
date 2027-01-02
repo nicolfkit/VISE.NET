@@ -33,6 +33,7 @@ internal sealed partial class ShellArea
     private readonly List<QuickKey> _quick = [];
     private readonly List<Binding> _bindings = [];
     private readonly HashSet<int> _held = [];
+    private bool _gamepadShortcut = true;
     private bool _telemetry, _perf, _gamepad = true, _pipeEnabled, _bindingsEnabled;
     private int _speedometer, _combo;
 
@@ -75,35 +76,57 @@ internal sealed partial class ShellArea
             "Optional 1-key First-Person View toggle (default Off; mutually exclusive with Freecam). Auto-saved.",
             () => RunRow("camera/first_person_view")));
 
-        _menu.Store.Read(OptionsFile, root =>
-        {
-            bool Flag(string name, bool fallback) =>
-                root.TryGetProperty(name, out var v) && v.ValueKind is JsonValueKind.True or JsonValueKind.False
-                    ? v.GetBoolean() : fallback;
-            int Number(string name, int max) =>
-                root.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out int n)
-                    ? Math.Clamp(n, 0, max) : 0;
-            (_telemetry, _perf) = (Flag("telemetry", false), Flag("perf", false));
-            (_gamepad, _pipeEnabled) = (Flag("gamepad", true), Flag("control_pipe", false));
-            (_speedometer, _combo) = (Number("speedometer", 2), Number("gamepad_combo", 3));
-            foreach (var key in _quick) key.Choice = Number(key.Name, Preferences.WaypointKeys.Length - 1);
-            return true;
-        }, false);
+        _menu.Store.Read(OptionsFile, ParseOptions, false);
+        _menu.Store.Read(BindingsFile, ParseBindings, false);
+    }
 
-        _menu.Store.Read(BindingsFile, root =>
+    // Each file is checked whole before any of it is used: the next save would drop what was skipped.
+    private bool ParseOptions(JsonElement root)
+    {
+        var flags = new Dictionary<string, bool>
         {
-            _bindingsEnabled = root.GetProperty("enabled").GetBoolean();
-            foreach (var item in root.GetProperty("bindings").EnumerateArray().Take(MaxBindings))
-            {
-                var binding = new Binding(item.GetProperty("row").GetString()!, item.GetProperty("key").GetInt32(),
-                    (KeyModifiers)(item.GetProperty("modifiers").GetInt32() & 7),
-                    Math.Clamp(item.GetProperty("when").GetInt32(), 0, 2), item.GetProperty("label").GetString()!);
-                if (binding.Row.LastIndexOf('/') > 0 && KeyNames.ContainsKey(binding.Key) &&
-                    !_bindings.Any(b => b.Row == binding.Row || b.Chord == binding.Chord))
-                    _bindings.Add(binding);
-            }
-            return true;
-        }, false);
+            ["telemetry"] = false, ["perf"] = false, ["gamepad"] = true, ["gamepad_shortcut"] = true,
+            ["control_pipe"] = false,
+        };
+        var numbers = new Dictionary<string, (int Value, int Max)> { ["speedometer"] = (0, 2), ["gamepad_combo"] = (0, Combos.Length - 1) };
+        foreach (var key in _quick) numbers.Add(key.Name, (0, Preferences.WaypointKeys.Length - 1));
+        foreach (var property in root.EnumerateObject())
+        {
+            if (flags.ContainsKey(property.Name))
+                flags[property.Name] = property.Value.GetBoolean();
+            else if (numbers.TryGetValue(property.Name, out var range) && property.Value.GetInt32() is var n &&
+                n >= 0 && n <= range.Max)
+                numbers[property.Name] = (n, range.Max);
+            else throw new InvalidDataException("Bad option " + property.Name);
+        }
+        (_telemetry, _perf) = (flags["telemetry"], flags["perf"]);
+        (_gamepad, _pipeEnabled, _gamepadShortcut) = (flags["gamepad"], flags["control_pipe"], flags["gamepad_shortcut"]);
+        (_speedometer, _combo) = (numbers["speedometer"].Value, numbers["gamepad_combo"].Value);
+        foreach (var key in _quick) key.Choice = numbers[key.Name].Value;
+        return true;
+    }
+
+    private bool ParseBindings(JsonElement root)
+    {
+        JsonStore.Only(root, "enabled", "bindings");
+        bool enabled = root.GetProperty("enabled").GetBoolean();
+        var bindings = new List<Binding>();
+        foreach (var item in root.GetProperty("bindings").EnumerateArray())
+        {
+            JsonStore.Only(item, "row", "key", "modifiers", "when", "label");
+            var binding = new Binding(item.GetProperty("row").GetString()!, item.GetProperty("key").GetInt32(),
+                (KeyModifiers)item.GetProperty("modifiers").GetInt32(), item.GetProperty("when").GetInt32(),
+                item.GetProperty("label").GetString()!);
+            if (binding.Row == null || binding.Label == null || binding.Row.LastIndexOf('/') <= 0 ||
+                !KeyNames.ContainsKey(binding.Key) || (int)binding.Modifiers is < 0 or > 7 ||
+                binding.Condition is < 0 or > 2 || bindings.Count >= MaxBindings ||
+                bindings.Any(b => b.Row == binding.Row || b.Chord == binding.Chord))
+                throw new InvalidDataException("Bad key binding.");
+            bindings.Add(binding);
+        }
+        _bindingsEnabled = enabled;
+        _bindings.AddRange(bindings);
+        return true;
     }
 
     private void SaveOptions()
@@ -114,6 +137,7 @@ internal sealed partial class ShellArea
                 w.WriteBoolean("telemetry", _telemetry);
                 w.WriteBoolean("perf", _perf);
                 w.WriteBoolean("gamepad", _gamepad);
+                w.WriteBoolean("gamepad_shortcut", _gamepadShortcut);
                 w.WriteBoolean("control_pipe", _pipeEnabled);
                 w.WriteNumber("speedometer", _speedometer);
                 w.WriteNumber("gamepad_combo", _combo);
@@ -168,7 +192,7 @@ internal sealed partial class ShellArea
         {
             int vk = ChoiceKey(key.Choice);
             bool down = vk != 0 && Context.IsKeyDown(vk);
-            bool menuKey = vk == _menu.Settings.ToggleVk || (_menu.Open && vk is 96 or 98 or 100 or 101 or 102 or 104);
+            bool menuKey = vk == _menu.Settings.ToggleVk || (_menu.Open && vk is 118 or 96 or 98 or 100 or 101 or 102 or 104);
             bool fire = down && !key.Down && !typing && !menuKey && _capture == null && !_draining;
             key.Down = down;
             if (fire) key.Run();
@@ -280,7 +304,8 @@ internal sealed partial class ShellArea
     private void BeginCapture()
     {
         if (!_menu.Open || _menu.SelectedRow is not { } selected) return;
-        if (!Bindable(selected.Kind))
+        string? stock = Menu.VersionsRow(selected);
+        if (!Bindable(selected.Kind) && stock == null)
         {
             _menu.Toast("Highlight an action, toggle, slider, or choice to bind a key");
             return;
@@ -288,8 +313,8 @@ internal sealed partial class ShellArea
         // A row on the bindings page rebinds the row it stands for.
         var existing = _menu.CurrentPage == "settings_key_bindings"
             ? _bindings.FirstOrDefault(b => selected.Help.EndsWith("Row id: " + b.Row, StringComparison.Ordinal)) : null;
-        string id = existing?.Row ?? "", label = existing?.Label ?? selected.Label;
-        if (existing == null && _menu.Build(_menu.CurrentPage) is { } page)
+        string id = existing?.Row ?? stock ?? "", label = existing?.Label ?? selected.Label;
+        if (id.Length == 0 && _menu.Build(_menu.CurrentPage) is { } page)
             id = Menu.Identified(page).FirstOrDefault(r => r.Row.Label == selected.Label && r.Row.Help == selected.Help).Id ?? "";
         if (id.Length == 0)
         {

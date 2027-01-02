@@ -81,8 +81,9 @@ internal sealed class TrainingVm(GameMemory memory)
 
     private bool Heaps(out ulong young, out ulong old, out ulong mapType)
     {
-        old = mapType = 0;
-        return memory.ReadRva(YoungHeapRva, out young) && memory.ReadRva(OldHeapRva, out old) &&
+        young = old = mapType = 0;
+        return memory.Resolve(YoungHeapRva, 8, out ulong youngAt) && memory.ReadCommitted(youngAt, out young) &&
+            memory.Resolve(OldHeapRva, 8, out ulong oldAt) && memory.ReadCommitted(oldAt, out old) &&
             memory.Resolve(MapTypeRva, 8, out mapType) && GameMemory.Pointer(young) && GameMemory.Pointer(old);
     }
 

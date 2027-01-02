@@ -98,6 +98,8 @@ internal sealed partial class WorldArea
             if (armed)
             {
                 WeaponFlags(other);
+                Context.Call(TaskCombatPed, other, ped, 0, 0, 12000, 0);
+                Context.Call(SET_PED_KEEP_TASK, other, true);
                 (state.Pending, state.TicksLeft) = (key, 90);
                 (state.AmmoRequested, state.ClipRequested) = (false, false);
             }

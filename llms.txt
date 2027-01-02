@@ -1,4 +1,4 @@
-# VISE.NET 0.5.0: writing mods (reference for language models)
+# VISE.NET 0.6.0: writing mods (reference for language models)
 
 This file is generated and complete: it lists every type and member a mod can use.
 If something is not here, it does not exist. Do not invent APIs, natives or hashes,
@@ -26,7 +26,7 @@ GitHub releases (not nuget.org): put the `.nupkg` in a folder and run
     <EnableDynamicLoading>true</EnableDynamicLoading>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="VISE.NET" Version="0.5.0" />
+    <PackageReference Include="VISE.NET" Version="0.6.0" />
   </ItemGroup>
 </Project>
 ```
@@ -137,8 +137,12 @@ written for C++: `pos` is a `Vector3`, handles are `NativeHandle`, out parameter
 | `VISE::_DOOR_SNAPSHOT_AT` | `0x5649534544525341UL` | (index) -> u64 door id (0 if out of range). |
 | `VISE::_FLOW_ACTIVE_COUNT` | `0x5649534553544F06UL` | not documented upstream |
 | `VISE::_FLOW_ACTIVE_NODE` | `0x5649534553544F07UL` | not documented upstream |
+| `VISE::_FLOW_CONTROLLER_INFO` | `0x5649534553544F0AUL` | not documented upstream |
+| `VISE::_FLOW_FINISHED_COUNT` | `0x5649534553544F0BUL` | not documented upstream |
+| `VISE::_FLOW_FINISHED_NODE` | `0x5649534553544F0CUL` | not documented upstream |
 | `VISE::_FLOW_IS_RUNNING` | `0x5649534553544F05UL` | not documented upstream |
 | `VISE::_FLOW_PASS_NODE` | `0x5649534553544F09UL` | not documented upstream |
+| `VISE::_FLOW_POST_NODE` | `0x5649534553544F0DUL` | not documented upstream |
 | `VISE::_FLOW_REFRESH` | `0x5649534553544F08UL` | not documented upstream |
 | `VISE::_FLOW_RUN` | `0x5649534553544F01UL` | not documented upstream |
 | `VISE::_FLOW_STATUS` | `0x5649534553544F03UL` | not documented upstream |
@@ -146,6 +150,7 @@ written for C++: `pos` is a `Vector3`, handles are `NativeHandle`, out parameter
 | `VISE::_GAME_MEMORY` | `0x564953454D454D47UL` | () -> free main heap memory in MiB (or -1 when unknown). |
 | `VISE::_GET_BANK_BALANCE` | `0x5649534542414E4BUL` | (sync_hud) -> combined bank balance (or -1). |
 | `VISE::_GET_OUTFIT_COLLECTION_ITEM` | `0x564953454F434931UL` | (collection, index) -> packed (variant << 32 \| item_hash), 0 past end. |
+| `VISE::_GET_OUTFIT_ITEM_CONTENT_TAG` | `0x564953454F435433UL` | (item_hash, variant) -> u64 tag (0 if none). |
 | `VISE::_GET_PAINT_COUNT` | `0x5649534556504E43UL` | () -> valid g_PaintCatalog entry count (0 if unavailable). |
 | `VISE::_GET_PAINT_INFO_AT` | `0x5649534556504E41UL` | (index) -> { paint_hash, packed_rgba }. |
 | `VISE::_GET_PAINT_RGB` | `0x5649534556504E52UL` | (paint_hash) -> packed RGBA u32 (nullopt if not found). |
@@ -173,6 +178,7 @@ written for C++: `pos` is a `Vector3`, handles are `NativeHandle`, out parameter
 | `VISE::_GET_VEHICLE_PRESET_COUNT` | `0x5649534556505243UL` | () -> valid g_VehiclePresetCatalog entry count. |
 | `VISE::_GIVE_ITEM_TO_PED` | `0x5649534547495631UL` | (ped, item_hash, count, fit) -> true if game took the request. |
 | `VISE::_IS_MISSION_ACTIVE` | `0x5649534553544F02UL` | not documented upstream |
+| `VISE::_IS_OUTFIT_CONTENT_TAG_ON` | `0x564953454F435432UL` | (tag) -> bool. |
 | `VISE::_ITEM_COST_CLEAR` | `0x564953454943434CUL` | (item_hash) -> i32 (1 cleared, 0 not set, <0 on error). |
 | `VISE::_ITEM_COST_SET` | `0x5649534549435354UL` | (item_hash, price, template_hash) -> i32 status code. |
 | `VISE::_ITEM_INFO_ADD` | `0x5649534549494144UL` | (item_hash, template_hash) -> true if registered or already known. |
@@ -217,6 +223,7 @@ written for C++: `pos` is a `Vector3`, handles are `NativeHandle`, out parameter
 | `VISE::_RESET_VEHICLE_PART_PARAM` | `0x5649534556505254UL` | (vehicle, part_id, param_id) -> bool. |
 | `VISE::_SET_ENTITY_CAN_BREAK` | `0x5649534546524731UL` | (entity, can_break) -> number of fragment instances updated. |
 | `VISE::_SET_INTERACTION_PROMPT_TEXT` | `0x5649534549505431UL` | (interaction_id, text) -> void. Returns true on VISE_OK. |
+| `VISE::_SET_OUTFIT_CONTENT_TAG` | `0x564953454F435431UL` | (tag, on) -> bool. |
 | `VISE::_SET_TEXT_LABEL` | `0x5649534554584C31UL` | (label_hash, words) -> bool. |
 | `VISE::_SET_TIMECYCLE_VAR_OVERRIDE` | `0x5649534554435631UL` | (var_hash, value) -> bool. |
 | `VISE::_SET_VEHICLE_HANDLING_F32` | `0x5649534556485346UL` | (vehicle, field_hash, value) -> bool. |

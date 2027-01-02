@@ -37,6 +37,7 @@ internal sealed partial class Menu
     internal JsonStore Store { get; }
     internal Favorites Favorites { get; }
     internal Translator Translator { get; }
+    internal StartStates Starts { get; }
     private readonly PreviewPanel _previews;
     internal bool Open => _visible && Context.HasInputCapture;
 
@@ -56,7 +57,9 @@ internal sealed partial class Menu
         Store = new(context);
         Favorites = new(Store);
         Translator = new(context);
+        Starts = new(this);
         _previews = new(context);
+        _handoff = AppDomain.CurrentDomain.GetData(HandoffKey) as Dictionary<string, ulong[]>;
         OnRestore(Assets.Restore);
         OnRestore(Tasks.Restore);
         OnRestore(Blips.Restore);
@@ -115,6 +118,47 @@ internal sealed partial class Menu
         (!Memory.ReadRva(0x0A9515A0, out byte switching) || switching == 0) &&
         Context.Call(_IS_CUTSCENE_PLAYING) is { Ok: true, Count: > 0, Bool: false } &&
         Context.Call(IS_PLAYER_SWITCH_IN_PROGRESS) is { Ok: true, Count: > 0, Bool: false };
+
+    internal void ClearToast() => _until = 0;
+
+    // A noclip, freecam or animal flight key, named by its US letter.
+    internal bool FlightDown(int key) => Context.IsKeyDown(KeyLayout.Map(Settings.FlightKeysIndex, key));
+
+    private (string Row, StartState State, string? Target)? _confirmStart;
+    private double _confirmStartUntil;
+
+    // The row's id on the page that is shown.
+    private string? IdOf(Row row) => Identified(_page).FirstOrDefault(r => ReferenceEquals(r.Row, row)).Id;
+
+    // The toggle whose start state secondary would change.
+    private string? StartRow(Row row) => row.Kind == RowKind.Toggle && row.Secondary == null && row.Favorite == null &&
+        IdOf(row) is { } id && StartStates.Allowed(id) ? id : null;
+
+    private void CycleStart(Row row)
+    {
+        if (StartRow(row) is not { } id) return;
+        string shared = StartStates.SharedRow(id);
+        ChooseStart(shared, row.Label, StartStates.Next(shared, Starts.StateOf(shared)), row.Identity);
+    }
+
+    // True while a held key or button is repeating. It confirms nothing.
+    private bool _repeating;
+
+    // Every way of choosing a start state goes through here: the risky ones take two presses.
+    internal void ChooseStart(string row, string label, StartState state, string? target = null)
+    {
+        row = StartStates.SharedRow(row);
+        if (StartStates.NeedsConfirmation(row, state) &&
+            (_repeating || _confirmStart != (row, state, target) || _time > _confirmStartUntil))
+        {
+            if (_repeating) return;
+            (_confirmStart, _confirmStartUntil) = ((row, state, target), _time + 5);
+            Toast($"Runs at every game start and may interfere with the game. Press again for {StartStates.Name(state)}.");
+            return;
+        }
+        _confirmStart = null;
+        Starts.Set(row, label, state, target);
+    }
 
     internal NativeHandle Player()
     {
@@ -210,13 +254,23 @@ internal sealed partial class Menu
     private const ulong DisableControlAction = 0xF863094301664992;
     private static readonly uint[] MoreControls = Array.ConvertAll(new[]
     {
-        "INPUT_DIVE", "INPUT_LOOK_LR", "INPUT_LOOK_UD", "INPUT_VEH_MOVE_LEFT_ONLY", "INPUT_VEH_MOVE_RIGHT_ONLY",
-        "INPUT_VEH_ATTACK2", "INPUT_VEH_PASSENGER_ATTACK", "INPUT_VEH_PASSENGER_AIM", "INPUT_VEH_HEADLIGHT",
-        "INPUT_VEH_NEXT_RADIO", "INPUT_VEH_PREV_RADIO", "INPUT_WEAPON_WHEEL_UD", "INPUT_WEAPON_WHEEL_LR",
-        "INPUT_WEAPON_WHEEL_NEXT", "INPUT_WEAPON_WHEEL_PREV", "INPUT_SELECT_NEXT_WEAPON",
-        "INPUT_SELECT_PREV_WEAPON", "INPUT_DRAW_WEAPON", "INPUT_ATTACK2", "INPUT_MELEE_ATTACK",
-        "INPUT_MELEE_BLOCK", "INPUT_MELEE_ATTACK_ALTERNATE", "INPUT_VEH_SELECT_NEXT_WEAPON",
-        "INPUT_VEH_SELECT_PREV_WEAPON", "INPUT_CONTEXT_SECONDARY",
+        "INPUT_DIVE", "INPUT_LOOK_LR", "INPUT_LOOK_UD", "INPUT_VEH_MOVE_LEFT_ONLY",
+        "INPUT_VEH_MOVE_RIGHT_ONLY", "INPUT_VEH_ATTACK2", "INPUT_VEH_PASSENGER_ATTACK",
+        "INPUT_VEH_PASSENGER_AIM", "INPUT_VEH_HEADLIGHT", "INPUT_VEH_NEXT_RADIO", "INPUT_VEH_PREV_RADIO",
+        "INPUT_WEAPON_WHEEL_UD", "INPUT_WEAPON_WHEEL_LR", "INPUT_WEAPON_WHEEL_NEXT",
+        "INPUT_WEAPON_WHEEL_PREV", "INPUT_SELECT_NEXT_WEAPON", "INPUT_SELECT_PREV_WEAPON",
+        "INPUT_DRAW_WEAPON", "INPUT_ATTACK2", "INPUT_MELEE_ATTACK", "INPUT_FRONTEND_LB", "INPUT_FRONTEND_RB",
+        "INPUT_OPEN_PHONE", "INPUT_PHONE_CAMERA", "INPUT_PHONE_UP", "INPUT_PHONE_DOWN", "INPUT_PHONE_LEFT",
+        "INPUT_PHONE_RIGHT", "INPUT_PHONE_SELECT", "INPUT_PHONE_CANCEL", "INPUT_PHONE_OPTION",
+        "INPUT_PHONE_EXTRA_OPTION", "INPUT_CELLPHONE_UP", "INPUT_CELLPHONE_DOWN", "INPUT_CELLPHONE_LEFT",
+        "INPUT_CELLPHONE_RIGHT", "INPUT_CELLPHONE_SELECT", "INPUT_CELLPHONE_OPTION",
+        "INPUT_CELLPHONE_EXTRA_OPTION", "INPUT_CELLPHONE_CAMERA_FOCUS_LOCK", "INPUT_CELLPHONE_CAMERA_GRID",
+        "INPUT_CELLPHONE_CAMERA_SELFIE", "INPUT_CELLPHONE_CAMERA_DOF", "INPUT_CELLPHONE_CAMERA_EXPRESSION",
+        "INPUT_DPAD_UP", "INPUT_DPAD_DOWN", "INPUT_DPAD_LEFT", "INPUT_DPAD_RIGHT", "INPUT_SCRIPT_PAD_UP",
+        "INPUT_SCRIPT_PAD_DOWN", "INPUT_SCRIPT_PAD_LEFT", "INPUT_SCRIPT_PAD_RIGHT", "INPUT_REVEAL_HUD",
+        "INPUT_SELECT_RADAR_MODE", "INPUT_SHOW_SWITCH_CHARACTER", "INPUT_TOGGLE_HOLSTER",
+        "INPUT_INTERACT_LOCKON", "INPUT_MELEE_BLOCK", "INPUT_MELEE_ATTACK_ALTERNATE",
+        "INPUT_VEH_SELECT_NEXT_WEAPON", "INPUT_VEH_SELECT_PREV_WEAPON", "INPUT_CONTEXT_SECONDARY",
     }, ViseContext.Joaat);
 
     private void DisableMoreControls()
@@ -249,8 +303,18 @@ internal sealed partial class Menu
 
     internal void Key(KeyBind key, bool repeat)
     {
+        _repeating = repeat;
+        try { Press(key, repeat); }
+        finally { _repeating = false; }
+    }
+
+    private void Press(KeyBind key, bool repeat)
+    {
         int vk = key.VirtualKey;
-        if ((key.Modifiers & KeyModifiers.Alt) != 0 || CapturingKey && vk != 27)
+        // Alt Gr is Ctrl+Alt, and types characters on many layouts.
+        bool altGr = _edit != null && (key.Modifiers & (KeyModifiers.Alt | KeyModifiers.Ctrl)) ==
+            (KeyModifiers.Alt | KeyModifiers.Ctrl);
+        if ((key.Modifiers & KeyModifiers.Alt) != 0 && !altGr || CapturingKey && vk != 27)
             return;
         if (vk == Settings.ToggleVk || (Settings.ToggleVk == 115 && vk == 45) ||
             (Settings.ToggleVk == 45 && vk == 115 && !Settings.Kerosene))
@@ -293,8 +357,8 @@ internal sealed partial class Menu
             }
             if (vk == 8 && _edit.Length > 0)
                 _edit = _edit[..(char.IsSurrogatePair(_edit, Math.Max(0, _edit.Length - 2)) ? ^2 : ^1)];
-            else if (key.ToCharacter() is > '\0' and var c && _edit.Length < 128)
-                _edit += c;
+            else if (KeyLayout.Text(key) is { Length: > 0 } typed && _edit.Length + typed.Length <= 128)
+                _edit += typed;
             if (_commit == null)
             {
                 _filter = _edit;
@@ -342,6 +406,11 @@ internal sealed partial class Menu
         }
         var row = rows[Math.Min(_index, rows.Count - 1)];
         bool enter = vk is 13 or 101;
+        if (vk is 118 or 'X' && StartRow(row) != null)
+        {
+            if (!repeat) CycleStart(row);
+            return;
+        }
         int direction = vk switch { 37 or 100 => -1, 39 or 102 => 1, _ => 0 };
         if (row.Selectable && (row.Secondary != null || row.Favorite != null) &&
             (vk is 118 or 'X' || direction == 1 && row.Kind is RowKind.Action or RowKind.Submenu))
@@ -361,6 +430,8 @@ internal sealed partial class Menu
             _edit = row.Value!();
             _commit = row.Commit;
         }
+        else if (row.Confirm && repeat)
+            return;
         else if (row.Confirm && (_confirm != row || _time > _confirmUntil))
         {
             _confirm = row;
@@ -373,6 +444,7 @@ internal sealed partial class Menu
             var previous = _page;
             row.Change!(direction);
             if (previous == _page) Refresh();
+            Starts.RowUsed();
         }
     }
 
@@ -381,9 +453,12 @@ internal sealed partial class Menu
         _time += dt;
         if (_visible && !Context.HasInputCapture)
             Close();
+        TakeOver();
         Assets.Tick(dt);
         Tasks.Tick(dt);
         Waypoint.Tick(dt);
+        Starts.Tick(_time, Starts.Waiting && Player().IsValid && GameplayReady(),
+            !Starts.Started && Player().IsValid);
         for (int i = 0, count = _ticks.Count; i < count; ++i) _ticks[i](dt);
         // Every tick: the game gives control back on its own after deaths, switches and cutscenes.
         // Applies a changed Lock Game Input or toggle key while the menu stays open.
@@ -402,8 +477,19 @@ internal sealed partial class Menu
                 Select(0, 1);
             string prompt = _edit != null ? (_commit == null ? "Search   " : "Edit   ") + _edit + "|"
                 : _filter.Length > 0 ? "Filter   " + _filter : "";
+            // Only pages with toggles need ids: catalog pages can have thousands of rows.
+            var ids = (rows.Any(r => r.Kind == RowKind.Toggle) ? Identified(_page) : [])
+                .ToDictionary(r => (object)r.Row, r => r.Id, ReferenceEqualityComparer.Instance);
+            StartState? StateOf(Row r) => r.Kind == RowKind.Toggle && r.Secondary == null && r.Favorite == null &&
+                ids.TryGetValue(r, out var id) && StartStates.Allowed(id) ? Starts.StateOf(id) : null;
+            // No mark where nothing is done at start, so that most rows stay clean.
+            StartState? Mark(Row r) => StateOf(r) is { } state && (state is StartState.On or StartState.Save ||
+                state == StartState.Off && StartStates.Default(StartStates.SharedRow(ids[r])) != StartState.Off)
+                ? state : null;
+            string? hint = rows.Count > 0 && StateOf(rows[_index]) is { } now
+                ? "F7 / X: " + Translator.Text("Change start mode | Now:") + " " + StartStates.Name(now) : null;
             Renderer.Draw(frame, Settings, Translator, Settings.PicturePreviews ? _previews : null,
-                _page.Title, rows, _index, prompt, Favorites);
+                _page.Title, rows, _index, prompt, Favorites, Mark, hint);
             foreach (var draw in _draw) draw(frame);
         }
         if (_time < _until)
@@ -413,6 +499,8 @@ internal sealed partial class Menu
 
     internal void Restore()
     {
+        try { Starts.Flush(); }
+        catch (Exception ex) { Context.Log($"Could not store start settings: {ex.Message}", LogLevel.Warn); }
         Close();
         Restoring = true;
         for (int i = _restore.Count - 1; i >= 0; --i)
@@ -421,6 +509,7 @@ internal sealed partial class Menu
             catch (Exception ex) { Context.Log($"Restore failed for {_restore[i].Method.Name}: {ex.Message}", LogLevel.Error); }
         }
         _restore.Clear();
+        SaveHandoff();
         _previews.Close();
     }
 }

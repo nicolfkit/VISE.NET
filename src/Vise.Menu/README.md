@@ -39,7 +39,11 @@ While the menu is open the player has no control of the character (`SET_PLAYER_C
 drive or shoot through it. The D-pad navigates. Control returns when the menu closes or the mod unloads.
 Turn off `Settings > Lock Game Input` to keep the game's controls enabled while browsing; the keyboard stays with
 the menu. `lock_game_input = true|false` under `[vise]` in `vise.ini` overrides the saved setting.
-The garage file is upstream's schema 2; schema 1 is read. Nothing here has been tested in the game.
+The garage file is upstream's schema 2; schema 1 is read.
+
+`Settings > At Start` (or F7 / X on a toggle row) chooses OFF, ON, SAVE or LEAVE for each toggle at launch; the
+choices are in `start_states.json`. `Flight Keys` on the Self and Camera pages selects the keyboard layout for
+flying. Nothing here has been tested in the game.
 
 Regenerate `Data.Catalogs` and `Natives` with `python3 src/Vise.Menu/tools/convert.py`. Build with `dotnet build src/Vise.Menu -c Release -warnaserror`. Record gaps in [parity](PARITY.md) and retain [credits](NOTICES.md).
 

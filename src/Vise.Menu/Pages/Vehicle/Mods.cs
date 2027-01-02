@@ -121,11 +121,12 @@ internal sealed partial class VehicleArea
             if (!memory.Available || !Context.Call(GET_MOD_ITEMS_IN_VEHICLE_SLOT, vehicle, slot, (ulong)buffer).Ok) continue;
             ulong array = buffer[0];
             if (array < 0x10000 || !memory.Read(array + 8, out uint count) || !memory.Read(array + 12, out uint capacity) ||
-                !memory.Read(array + 16, out uint stride) || count is 0 or > 4096 || count > capacity || stride != 4) continue;
-            var hashes = new uint[count];
+                !memory.Read(array + 16, out uint stride) || count is 0 or > 4096 || count > capacity || stride is not (4 or 8)) continue;
+            // Emergency and service vehicles store each hash in eight bytes.
+            var hashes = new uint[count * (stride / 4)];
             if (!memory.ReadBytes(array + 0x28, System.Runtime.InteropServices.MemoryMarshal.AsBytes(hashes.AsSpan())))
                 continue;
-            foreach (uint hash in hashes) AddPaint(found, slot, hash);
+            for (int i = 0; i < hashes.Length; i += (int)stride / 4) AddPaint(found, slot, hashes[i]);
         }
         _vehiclePaints = found;
     }
@@ -146,20 +147,18 @@ internal sealed partial class VehicleArea
             ScanPaints();
             _nextPaintScan = Environment.TickCount64 + 2000;
         }
+        // The vehicle's own items come first: a service kit ignores a civilian catalog item.
         bool Slot(uint slot, int r, int g, int b)
         {
-            uint hash = Closest(_paints, slot, r, g, b);
-            if (hash == 0)
+            if (_paintVehicle != vehicle) (_paintVehicle, _vehiclePaints, _nextVehicleScan) = (vehicle, [], 0);
+            if (_vehiclePaints.Count == 0 && Environment.TickCount64 >= _nextVehicleScan)
             {
-                if (_paintVehicle != vehicle) (_paintVehicle, _vehiclePaints, _nextVehicleScan) = (vehicle, [], 0);
-                if (_vehiclePaints.Count == 0 && Environment.TickCount64 >= _nextVehicleScan)
-                {
-                    ScanVehiclePaints(vehicle);
-                    _nextVehicleScan = Environment.TickCount64 + 2000;
-                }
-                hash = Closest(_vehiclePaints, slot, r, g, b);
+                ScanVehiclePaints(vehicle);
+                _nextVehicleScan = Environment.TickCount64 + 2000;
             }
-            return hash != 0 && Context.Call(SET_VEHICLE_MOD_ADD, vehicle, hash, false).Ok;
+            bool Install(uint hash) => hash != 0 && Context.Call(SET_VEHICLE_MOD_ADD, vehicle, hash, false) is var added &&
+                added.Ok && (added.Count == 0 || added.Bool);
+            return Install(Closest(_vehiclePaints, slot, r, g, b)) || Install(Closest(_paints, slot, r, g, b));
         }
         bool primary = Slot(Paint1, preset.R, preset.G, preset.B);
         return Slot(Paint2, preset.R2, preset.G2, preset.B2) || primary;

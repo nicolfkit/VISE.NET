@@ -40,6 +40,7 @@ internal sealed partial class SelfArea : IMenuArea
         _menu = menu;
         _motion = Motion.Of(menu);
         _motion.StopNoclip = () => SetNoclip(false, quiet: true);
+        menu.OnHandoff(HandOver, Recover);
         var page = menu.Root(10, "self", "SELF MENU", "Self Menu", "Protagonist, protection, movement and recovery.");
 
         page.Action("Full Player Reset (Heal + Armor + Clear Wanted + Clean)",
@@ -132,6 +133,9 @@ internal sealed partial class SelfArea : IMenuArea
         {
             if (menu.Build("model_changer") is { } changer) RegisterAnimalRows(changer);
         });
+        page.Choice("Flight Keys",
+            "Keyboard layout of the noclip and freecam movement keys. Auto follows your Windows keyboard.",
+            KeyLayout.Names, () => menu.Settings.FlightKeysIndex, i => menu.Settings.FlightKeys = KeyLayout.Names[i]);
         page.Slider("Noclip Speed", "Base flight speed in meters per second.", () => _noclipSpeed,
             v => _noclipSpeed = v, 5, 150, 5, "0 'm/s'");
         RegisterCashRows(page);
@@ -173,7 +177,7 @@ internal sealed partial class SelfArea : IMenuArea
             _infiniteStamina || _sprintIndoors || _noRestricted || InfiniteFocus || _neverDrown || _infiniteBreath;
         bool cleanup = _godPed.IsValid || _proofPed.IsValid || _critPed.IsValid || _ragdollPed.IsValid ||
             _invisiblePed.IsValid || _staminaPed.IsValid || _drownPed.IsValid || _gravityPed.IsValid ||
-            _fastPed.IsValid || _sprintPed.IsValid;
+            _fastPed.IsValid || _sprintPed.IsValid || _jumpPed.IsValid;
         NativeHandle ped = default;
         if (self || cleanup || NoclipBusy || AnimalsBusy)
             ped = _menu.Player();
@@ -403,11 +407,27 @@ internal sealed partial class SelfArea : IMenuArea
         _godPed = default;
     }
 
+    private NativeHandle _jumpPed;
+
+    // The game can keep the flag, so it is cleared once when Super Jump goes off.
+    private void ClearJump()
+    {
+        if (!_jumpPed.IsValid) return;
+        if (_menu.Exists(_jumpPed)) _menu.Calls.ClearResetFlags(_jumpPed, PlayerResetFlags.SuperJump);
+        _jumpPed = default;
+    }
+
     private void ApplyJumping(NativeHandle ped, bool onFoot, float seconds)
     {
         Flag(_noGravity, ref _gravityPed, ped, p => Context.Call(SET_ENTITY_HAS_GRAVITY, p, false),
             p => Context.Call(SET_ENTITY_HAS_GRAVITY, p, true));
-        if (SuperJump && onFoot) _menu.Calls.SetResetFlags(ped, PlayerResetFlags.SuperJump);
+        // The flag leaves a ped that is no longer the one jumping: swapped, seated or flying.
+        if (_jumpPed.IsValid && (_jumpPed != ped || !SuperJump || !onFoot)) ClearJump();
+        if (SuperJump && onFoot)
+        {
+            _menu.Calls.SetResetFlags(ped, PlayerResetFlags.SuperJump);
+            _jumpPed = ped;
+        }
         if (!_noGravity && !SuperJump) return;
         bool space = !_menu.Typing() && Context.IsKeyDown(32);
         var velocity = Context.Call(GET_ENTITY_VELOCITY, ped, -1).Vector;
@@ -427,6 +447,32 @@ internal sealed partial class SelfArea : IMenuArea
         }
         _previousVelocityZ = velocity.Z;
         _previousSpace = space;
+    }
+
+    private void HandOver(Dictionary<string, ulong[]> state)
+    {
+        foreach (var (key, ped) in ((string, NativeHandle)[])
+        [
+            ("self.god", _godPed), ("self.proofs", _proofPed), ("self.critical", _critPed), ("self.ragdoll", _ragdollPed),
+            ("self.invisible", _invisiblePed), ("self.stamina", _staminaPed), ("self.drown", _drownPed),
+            ("self.gravity", _gravityPed), ("self.fast", _fastPed), ("self.sprint", _sprintPed), ("self.jump", _jumpPed),
+            ("noclip.target", _noclipTarget), ("noclip.ped", _noclipPed),
+        ])
+            Menu.Record(state, key, ped);
+        if (_fastScripted) state["self.scripted"] = [1];
+    }
+
+    private void Recover(IReadOnlyDictionary<string, ulong[]> state)
+    {
+        NativeHandle Ped(string key) => Menu.Recorded(state, key);
+        (_godPed, _proofPed, _critPed, _ragdollPed) =
+            (Ped("self.god"), Ped("self.proofs"), Ped("self.critical"), Ped("self.ragdoll"));
+        (_invisiblePed, _staminaPed, _drownPed, _gravityPed) =
+            (Ped("self.invisible"), Ped("self.stamina"), Ped("self.drown"), Ped("self.gravity"));
+        (_fastPed, _sprintPed, _jumpPed) = (Ped("self.fast"), Ped("self.sprint"), Ped("self.jump"));
+        _fastScripted = state.ContainsKey("self.scripted");
+        (_noclipTarget, _noclipPed) = (Ped("noclip.target"), Ped("noclip.ped"));
+        StopNoclip();
     }
 
     public void Restore()

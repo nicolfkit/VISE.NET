@@ -91,6 +91,7 @@ internal sealed partial class VehicleArea
         Unique(root, 0);
         int version = root.TryGetProperty("version", out var v) ? Int(v) : 1;
         Valid(version is >= 1 and <= GarageSchema);
+        JsonStore.Only(root, "version", "vehicles");
         var entries = root.GetProperty("vehicles");
         Valid(entries.GetArrayLength() <= GarageCapacity);
         var vehicles = entries.EnumerateArray().Select(e => ParseGarage(e, version == 1)).ToList();
@@ -171,6 +172,10 @@ internal sealed partial class VehicleArea
 
     private static GarageVehicle ParseGarage(JsonElement e, bool legacy)
     {
+        // A field this version does not know would be lost by the next save.
+        JsonStore.Only(e, [.. PaintKeys, "name", "model_hash", "model_name", "factory_preset", "captured_kit",
+            "captured_preset", "roof_state", "has_tracker", "plate_text", "plate_type", "plate_style", "handling",
+            "dirt", "interior_dirt", "engine_health", "body_health", "tank_health", "mods", "lights"]);
         JsonElement Field(string key) => e.GetProperty(key);
         string stored = Text(Field("name")), name = GarageName(stored);
         Valid(name.Length > 0 && (legacy || name == stored));
@@ -204,11 +209,14 @@ internal sealed partial class VehicleArea
 
         var groups = Field("lights");
         Valid(groups.ValueKind == JsonValueKind.Array && groups.GetArrayLength() <= MaxGarageLights);
+        foreach (var group in groups.EnumerateArray()) JsonStore.Only(group, "group", "on");
         var lights = groups.EnumerateArray()
             .Select(g => new GarageLight(UInt(g.GetProperty("group")), Flag(g.GetProperty("on")))).ToArray();
         Valid(lights.All(l => l.Group != 0) && lights.Select(l => l.Group).Distinct().Count() == lights.Length);
 
         var h = Field("handling");
+        JsonStore.Only(h, "drift", "power", "top_speed_pct", "brake_strength", "brake_bias", "front_height_mm",
+            "rear_height_mm", "front_camber_deg", "rear_camber_deg", "front_track_mm", "rear_track_mm");
         float F(string key, float min, float max) => Math.Clamp(Real(h.GetProperty(key)), min, max);
         int I(string key, int min, int max) => Math.Clamp(Int(h.GetProperty(key)), min, max);
         var tuning = new HandlingTuning(Flag(h.GetProperty("drift")), F("power", .5f, 5), F("top_speed_pct", -50, 100),
@@ -345,7 +353,7 @@ internal sealed partial class VehicleArea
         }
         json.WriteEndArray();
         json.WriteEndObject();
-    }, root => ReadGarage(root), onlyIfUnchanged: true);
+    }, root => ReadGarage(root));
 
     // Everything a copy of this vehicle needs, or null with a message shown.
     private GarageVehicle? Snapshot(NativeHandle vehicle, string name)
@@ -435,7 +443,6 @@ internal sealed partial class VehicleArea
     private static Data.FactoryVersion? FindVersion(string model, uint preset)
     {
         if (preset == 0) return null;
-        if (model == "gauntlet4" && preset == Catalogs.DevilsRope.Preset) return Catalogs.DevilsRope;
         foreach (var entry in Catalogs.FactoryModels)
         {
             if (entry.Model != model) continue;
@@ -548,8 +555,6 @@ internal sealed partial class VehicleArea
         foreach (var model in Catalogs.FactoryModels)
         {
             if (model.Model != CatalogModel(saved)) continue;
-            var rope = Catalogs.DevilsRope;
-            if (model.Model == "gauntlet4" && saved.CapturedPreset != rope.Preset) Add(rope.Preset, rope.Display);
             for (int i = model.First; i < model.First + model.Count; i++)
                 if (Catalogs.FactoryVersions[i].Preset != saved.CapturedPreset)
                     Add(Catalogs.FactoryVersions[i].Preset, Catalogs.FactoryVersions[i].Display);

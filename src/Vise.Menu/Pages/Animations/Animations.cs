@@ -284,7 +284,7 @@ internal sealed class Animations : IMenuArea
             block->Weight = 1;
             block->BlendIn = block->BlendOut = .25f;
             block->Duration = -1;
-            block->Flags = (_loop ? 1ul : 0) | (_hold ? 2ul : 0) | (_upper ? 16ul : 0) | (_movable ? 32ul : 0);
+            block->Flags = (_loop ? 1ul : 0) | (_hold ? 2ul : 0) | (_upper ? 16ul | 1ul << 21 : 0) | (_movable ? 32ul : 0);
             block->SecondaryFlags = _movable ? 1ul : 0;
             block->BlendInOverride = -1;
             if (_atPosition)

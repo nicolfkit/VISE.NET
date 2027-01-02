@@ -54,9 +54,14 @@ internal sealed class CriminalProfile : IMenuArea
         menu.Dynamic("self_criminal_profile", "CRIMINAL PROFILE", (page, _) => Build(page));
     }
 
-    private static LockState? Parse(JsonElement root) => root.TryGetProperty("key", out var key)
-        ? new(key.GetUInt32(), root.GetProperty("value").GetSingle(), root.GetProperty("condition").GetInt32())
-        : null;
+    private static LockState? Parse(JsonElement root)
+    {
+        JsonStore.Only(root, "key", "value", "condition");
+        return root.EnumerateObject().Any()
+            ? new(root.GetProperty("key").GetUInt32(), root.GetProperty("value").GetSingle(),
+                root.GetProperty("condition").GetInt32())
+            : null;
+    }
 
     private void Save()
     {

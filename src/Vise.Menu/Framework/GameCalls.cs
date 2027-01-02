@@ -10,7 +10,7 @@ internal readonly record struct SpawnRequest(EntityKind Kind, ulong Model, Vecto
 internal enum TaskResult { Unavailable, Retry, Pending, Complete, Refused, Failed }
 
 [Flags]
-internal enum GameCapabilities { None = 0, Tasks = 1, WeaponAcquire = 2, Plate = 4, Stance = 8, FirstPerson = 16 }
+internal enum GameCapabilities { None = 0, Tasks = 1, WeaponAcquire = 2, Plate = 4, Stance = 8, FirstPerson = 16, Attachments = 32 }
 internal enum GiveFit { Keep, SwapDrop, SwapRemove, Store }
 [Flags]
 internal enum PlayerResetFlags { None = 0, ExplosiveAmmo = 1, FireAmmo = 2, ExplosiveMelee = 4, SuperJump = 8 }
@@ -27,7 +27,16 @@ internal readonly record struct Stance(int FrontHeightMm, int RearHeightMm, floa
 // With RequestPending: wait for HAS_OUTFIT_REQUEST_LOADED(RequestLow, RequestHigh), then
 // APPLY_OUTFIT_REQUEST_TO_PED, then RELEASE_OUTFIT_COLLECTION(Collection).
 internal readonly record struct OutfitStrip(bool PedIsProtagonist, bool RequestPending, bool KnockedProps, uint Removed,
-    uint Collection, ulong RequestLow, uint RequestHigh);
+    uint Collection, ulong RequestLow, uint RequestHigh, uint BasePartsApplied = 0);
+internal readonly record struct Attachment(uint Item, uint Slot);
+// A compatible attachment of the held weapon.
+internal sealed record WeaponMod(uint Item, uint Slot, uint Category, bool Owned, bool Worn, bool Mounted, string Name,
+    string CategoryName)
+{
+    internal bool Active => Worn || Mounted;
+}
+// Guid is default when the inventory has none for the weapon.
+internal sealed record WeaponCustomizer(uint Key, string Name, NativeHandle Guid, WeaponMod[] Mods);
 // Kit and Preset are the game's applied factory state, 0 when it reports none.
 internal sealed record VehicleModList(uint[] Mods, uint PlateStyle, uint Kit = 0, uint Preset = 0);
 internal readonly record struct VehiclePreset(uint Preset, uint MakeItem);
@@ -87,12 +96,30 @@ internal interface GameCalls
     // Wardrobe.
     TaskResult DressItems(NativeHandle ped, ReadOnlySpan<uint> items) => TaskResult.Unavailable;
     TaskResult RemoveCategories(NativeHandle ped, ReadOnlySpan<uint> categories) => TaskResult.Unavailable;
-    TaskResult StripOutfit(NativeHandle ped, uint tag, out OutfitStrip result)
+    TaskResult StripOutfit(NativeHandle ped, uint tag, bool preserveBaseParts, out OutfitStrip result)
     {
         result = default;
         return TaskResult.Unavailable;
     }
     uint[]? OutfitItems(NativeHandle ped) => null;
+
+    TaskResult ClearResetFlags(NativeHandle ped, PlayerResetFlags flags) => TaskResult.Unavailable;
+    // The caller restores the personality it replaced.
+    TaskResult OverridePersonality(NativeHandle ped, uint personality) => TaskResult.Unavailable;
+    TaskResult EnsureBaseParts(NativeHandle ped, bool top, bool bottom) => TaskResult.Unavailable;
+
+    // Weapon attachments. inventory is the ped's inventory id. Adds and equips are transactions: submit at
+    // most four a tick between them.
+    WeaponCustomizer? Customizer(NativeHandle ped) => null;
+    Attachment[]? CaptureAttachments(NativeHandle ped, uint weapon, bool active) => null;
+    NativeHandle? WeaponGuid(NativeHandle ped, int inventory, uint weapon, bool active) => null;
+    // Where an item belongs: a receiver child, else the weapon itself.
+    NativeHandle AttachParent(int inventory, NativeHandle weapon, uint item) => weapon;
+    (NativeHandle Guid, bool Worn)? FindChild(int inventory, NativeHandle parent, uint item) => null;
+    bool AddAttachment(NativeHandle ped, NativeHandle parent, uint item, uint slot) => false;
+    bool EquipItem(int inventory, NativeHandle item, bool equip) => false;
+    bool WeaponComponents(NativeHandle ped, int inventory, NativeHandle weapon, bool active, bool add,
+        ReadOnlySpan<uint> items) => false;
 
     // Vehicle.
     string? ReadPlate(NativeHandle vehicle) => null;

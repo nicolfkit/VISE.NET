@@ -1,7 +1,7 @@
 # VISE Menu parity inventory
 
-Source: upstream `plugins/vise-menu` at `v1.2.0`. The port was made from `2b9fe256` and brought up to v1.2.0
-in T41 (see "VISE 1.2.0" below). The page tables and their file:line references still describe `2b9fe256`.
+Source: upstream `plugins/vise-menu` at `v1.3.0`. The port was made from `2b9fe256`, brought up to v1.2.0
+in T41 and to v1.3.0 in T51 (see "VISE 1.3.0" and "VISE 1.2.0" below). The page tables and their file:line references still describe `2b9fe256`.
 Contract: `contract/vise-menu.md`. File:line references below are into upstream `src/`.
 Status: `todo`, `done`, or `left out: <reason>`. A feature that is left out must not appear as a dead row.
 
@@ -18,13 +18,56 @@ Spawning, the garage, stance, plates, weapon acquiring, Fast Run hooks, first pe
 wardrobe use it. It works only on Windows x64 with game build 1.0.2.1. Without it, rows that need it are
 hidden or report that they are unavailable.
 
-`Persist Core Gameplay Toggles` keeps the same six toggles as upstream under the `config.applying` crash
-guard. A save file that cannot be read is left alone: the menu does not overwrite it. Translations apply at
-display time, so row ids stay English. A final process shutdown has no script tick for native cleanup:
-disable or reload through F3 while the host is running to restore game state. A bridge hot reload gives no tick
-either: only the player-control lock is remembered and released by the next instance in the same game process.
-If the menu is removed during that reload, nothing releases it. When the marker for this cannot be written,
-the player is not locked and only the controls are disabled.
+`Settings > At Start` sets what each toggle does at launch (it replaced `Persist Core Gameplay Toggles`, whose
+saved choice is still read). Toggles are switched on once there is a player. The `config.applying` crash guard
+is written before each start setting is applied, before the saved settings first reach a player, and again when
+the player first is in a vehicle with a vehicle toggle saved or started; it stays for 60 seconds. Other later
+triggers, such as the first shot with explosive ammo set to ON, are not tracked. A risky choice takes two
+separate presses; a repeating key or button confirms nothing. A mod's setting is kept for one menu id and item
+id, and is not applied to another item that took over its label.
+
+The menu's JSON files are checked whole: repeated properties, unknown versions and (except where they are kept,
+in loadouts) unknown properties refuse the file, which is then neither applied in part nor overwritten. No file
+changed on disk after it was read is overwritten. The mod's settings file belongs to the manager: unknown
+settings are written back, and a damaged file (also one with a repeated property) gives defaults and is copied to
+`ViseMenu.json.damaged` before it is written again. Translations apply at display time, so row ids stay English.
+
+A final process shutdown has no script tick for native cleanup: disable or reload through F3 while the host is
+running to restore game state. A bridge hot reload gives no tick either. The menu keeps a record, in the memory
+of the game process, of what is still applied (ammo cheats and reset flags, per-ped self effects, noclip,
+freecam and scripted camera, HUD and clock, a worn ped model), and the next instance switches it off; the player
+lock is released through its marker file. World, vehicle and NPC effects are not recorded and can stay until the
+game changes them. If the menu is removed during the reload, nothing releases anything. When the lock cannot be
+recorded, the player is not locked and only the controls are disabled. Handles are trusted across the reload,
+which has only been tried against the fake host.
+
+## VISE 1.3.0
+
+Changes between `v1.2.0` and `v1.3.0` (releases 1.2.1 to 1.3.0). None has been tried in the game.
+
+| Upstream change | Here |
+|---|---|
+| Start setting per toggle (OFF, ON, SAVE, LEAVE), F7 or X on a row, At Start page | done: `start_states.json`. Noclip, freecam and mod toggles take two separate presses on both paths. God mode, infinite focus, never wanted, vehicle god mode, seatbelt and infinite ammo keep their value in the mod's settings. The dot and hint are drawn on the HUD |
+| Self toggles saved between sessions | done through At Start (default SAVE) |
+| Vehicle version picker, factory badges, stock and version favourites, other-kit versions created from their preset | done, including Quick Search. Row ids stay the label slugs; old favourites and key bindings still resolve |
+| Switching a preview vehicle in place, 3D hover previews, preview capture, preset preview store, automatic 2D snapshots | left out: they need upstream's overlay |
+| Weapon attachment customizer; attachments kept by loadouts and the weapon pages | done; needs the helper. Saving a loadout captures the parts of the weapon in hand. A kit preset does not capture parts before it clears a slot (upstream does not either) |
+| Flight Keys layouts, layout-aware typing, Alt Gr | done (Flight Keys on the Self and Camera pages) |
+| Always Teleport to Waypoint | done |
+| Gamepad Open Shortcut toggle | done (XInput) |
+| Wider list of game controls disabled while the menu is open | done |
+| Fixes: explosive and fire ammo cleared, chaos peds fight, paint catalogue, upper body animation flag, model change keeps control, personality and relationships | done |
+| Remove All Clothes, Default to Modeled Base Parts | done; needs the helper |
+| Core language and skipped-Luau-package events | done. The core's language is asked at load while the settings file names none |
+| Catalogues, vehicle versions, locales de, es, fr, pt-BR, ru, tr, vi | converted by the committed scripts |
+| zh-CN, zh-TW, Korean and Arabic locales, Arabic shaping | left out: the HUD font has no such glyphs |
+| Own overlay, D3D11/D3D12, external HUD renderer, bundled Luau HUD | left out: the port has no overlay |
+| PlayStation (Sony HID) pads | left out: XInput only |
+| Training level memory access change | partial: records and heap pointers are read only from one committed readable region. Pages are never made writable |
+| Manager, Studio, updater, antivirus and outfit content tag natives | not part of the menu |
+| Upstream C++ tests | not ported |
+
+The helper is now `VM_ABI_VERSION` 4; the menu refuses an older one.
 
 ## VISE 1.2.0
 
@@ -33,7 +76,7 @@ Changes between `2b9fe256` and `v1.2.0`, including the v1.1.0 ones. None has bee
 | Upstream change | Here |
 |---|---|
 | Emergency Siren uses `_SET_VEHICLE_SPECIAL_LIGHTS` | done |
-| Player control locked while the menu is open | done: `SET_PLAYER_CONTROL` every tick while open, given back on close, disable, reload, unload and when Lock Game Input is turned off, and after a bridge hot reload by the next instance. The mod manager's input capture disables 55 individual controls and the menu the other 25 of upstream's 80 |
+| Player control locked while the menu is open | done: `SET_PLAYER_CONTROL` every tick while open, given back on close, disable, reload, unload and when Lock Game Input is turned off, and after a bridge hot reload by the next instance. The mod manager's input capture disables 55 individual controls and the menu the rest of upstream's list (80 in v1.2.0) |
 | `Settings > Lock Game Input`, default on | done (T45): covers both the player lock and the manager disabling game controls. Off, the menu still captures the keyboard, so keyboard movement stays blocked |
 | `lock_game_input` under `[vise]` in `vise.ini` | done (T45): wins over the saved setting at load; changing the setting updates the key. Looked for beside the game, then in the runner folder |
 | D-pad navigation; the left stick no longer moves the menu | already so: the port never used the stick |
@@ -52,7 +95,7 @@ Changes between `2b9fe256` and `v1.2.0`, including the v1.1.0 ones. None has bee
 | `add_kit`, story script SDK header, `draw_game_backdrop` | not used by upstream's menu |
 | Upstream C++ tests | not ported: they test the C++ overlay and stores |
 
-The helper (`VM_ABI_VERSION` 3) is built from the v1.2.0 runtime and accepts hosts from ABI 1.10.
+The T41 helper (`VM_ABI_VERSION` 3) was built from the v1.2.0 runtime and accepts hosts from ABI 1.10.
 
 ## Shared helpers (T17)
 

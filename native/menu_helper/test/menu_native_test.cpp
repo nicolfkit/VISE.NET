@@ -18,7 +18,10 @@ namespace {
     X(first_person_supported) X(first_person_tick) X(first_person_busy) X(first_person_status) \
     X(dress_items) X(remove_categories) X(strip_outfit) X(outfit_items) X(read_plate) X(set_plate) \
     X(mod_part) X(vehicle_mods) X(light_groups) X(remove_trackers) X(vehicle_presets) X(stance_apply) \
-    X(stance_restore) X(loaded_models) X(pick_ped_model)
+    X(stance_restore) X(loaded_models) X(pick_ped_model) \
+    X(clear_reset_flags) X(personality_override) X(ensure_base_parts) X(weapon_customizer) \
+    X(capture_attachments) X(weapon_guid) X(attach_parent) X(find_child) X(attachment_add) X(equip_item) \
+    X(weapon_components)
 
 struct Api {
 #define FIELD(name) decltype(&::vm_##name) name = nullptr;
@@ -114,8 +117,10 @@ void exercise(const Api& api, bool gated) {
     CHECK(none(api.dress_items(&handle, values, 4)));
     CHECK(none(api.remove_categories(&handle, values, 4)));
     vm_strip_result strip{};
-    const int32_t stripped = api.strip_outfit(&handle, 5u, &strip);
+    strip.base_parts_applied = 9u;
+    const int32_t stripped = api.strip_outfit(&handle, 5u, 1, &strip);
     CHECK(!gated || stripped == VM_UNAVAILABLE);
+    CHECK(strip.base_parts_applied == 0u);
     CHECK(strip.request_pending == 0);
     CHECK(empty(api.outfit_items(&handle, values, 4)));
     CHECK(none(api.read_plate(&handle, text, sizeof(text))));
@@ -137,6 +142,32 @@ void exercise(const Api& api, bool gated) {
     CHECK(gated ? applied == -1 : applied != 0);
     const int32_t restored = api.stance_restore();
     CHECK(!gated || restored == VM_UNAVAILABLE);
+    CHECK(none(api.clear_reset_flags(&handle, 15u)));
+    CHECK(none(api.personality_override(&handle, 5u)));
+    CHECK(none(api.ensure_base_parts(&handle, 1, 1)));
+    vm_weapon_info info{};
+    info.weapon_key = 7u;
+    vm_weapon_mod mods[2]{};
+    CHECK(empty(api.weapon_customizer(&handle, &info, mods, 2)));
+    CHECK(info.weapon_key == 0u && info.has_weapon == 0);
+    vm_attachment attachments[2]{};
+    CHECK(empty(api.capture_attachments(&handle, 5u, 1, attachments, 2)));
+    const vm_guid item{5, 6};
+    vm_guid guid{7, 8};
+    CHECK(none(api.weapon_guid(&handle, 1, 5u, 1, &guid)));
+    CHECK(guid.lo == 0u && guid.hi == 0u);
+    uint32_t receiver = 9u;
+    int32_t flag = 9;
+    // Past the gate upstream falls back to the weapon itself when it finds no receiver child.
+    const int32_t parented = api.attach_parent(1, &item, 5u, &guid, &receiver, &flag);
+    CHECK(gated ? parented == VM_UNAVAILABLE && guid.lo == 0u
+                : parented == VM_COMPLETE && guid.lo == item.lo && guid.hi == item.hi);
+    CHECK(receiver == 0u && flag == 0);
+    CHECK(none(api.find_child(1, &item, 5u, &guid, &flag)));
+    CHECK(none(api.attachment_add(&handle, &item, 5u, 0u)));
+    CHECK(none(api.equip_item(1, &item, 1, VM_ATTACH_REASON)));
+    CHECK(none(api.weapon_components(&handle, 1, &item, 1, 1, values, 4)));
+    CHECK(none(api.weapon_components(&handle, 1, &item, 1, 0, values, 4)));
     vm_model models[2]{};
     CHECK(empty(api.loaded_models(VM_SPAWN_PED, models, 2)));
     CHECK(empty(api.loaded_models(VM_SPAWN_OBJECT, models, 2)));

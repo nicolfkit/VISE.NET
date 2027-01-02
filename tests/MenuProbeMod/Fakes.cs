@@ -9,6 +9,52 @@ internal sealed class FakeCalls : GameCalls
     public uint[] Parts = [11, 12];
     public NativeHandle LastSpawned;
     public bool Available => true;
+
+    // Weapon attachments: an add delivers an owned child, an equip wears it.
+    public readonly Dictionary<uint, bool> Children = [];
+    public readonly List<string> Transactions = [];
+    public int Mounts;
+    public readonly List<string> Flags = [];
+    public bool GiveStuck;
+    public TaskResult SetResetFlags(NativeHandle ped, PlayerResetFlags flags)
+    {
+        Flags.Add($"set {ped.Low}:{flags}");
+        return TaskResult.Complete;
+    }
+    public TaskResult ClearResetFlags(NativeHandle ped, PlayerResetFlags flags)
+    {
+        Flags.Add($"clear {ped.Low}:{flags}");
+        return TaskResult.Complete;
+    }
+    public TaskResult GiveItem(NativeHandle ped, uint item, int quantity, GiveFit fit, out ulong ticket)
+    {
+        ticket = GiveStuck ? 9999UL : 0;
+        return GiveStuck ? TaskResult.Pending : TaskResult.Unavailable;
+    }
+    public WeaponCustomizer? Customizer(NativeHandle ped) => new(55, "Gun", new NativeHandle(55, 1),
+        Children.Select(x => new WeaponMod(x.Key, 100 + x.Key, 1, true, x.Value, x.Value, "part" + x.Key, "test"))
+            .ToArray());
+    public NativeHandle? WeaponGuid(NativeHandle ped, int inventory, uint weapon, bool active) => new NativeHandle(weapon, 1);
+    public (NativeHandle Guid, bool Worn)? FindChild(int inventory, NativeHandle parent, uint item) =>
+        Children.TryGetValue(item, out bool worn) ? (new NativeHandle(item, 2), worn) : null;
+    public bool AddAttachment(NativeHandle ped, NativeHandle parent, uint item, uint slot)
+    {
+        Transactions.Add("add " + item);
+        Children[item] = false;
+        return true;
+    }
+    public bool EquipItem(int inventory, NativeHandle item, bool equip)
+    {
+        Transactions.Add((equip ? "equip " : "unequip ") + item.Low);
+        Children[(uint)item.Low] = equip;
+        return true;
+    }
+    public bool WeaponComponents(NativeHandle ped, int inventory, NativeHandle weapon, bool active, bool add,
+        ReadOnlySpan<uint> items)
+    {
+        Mounts += items.Length;
+        return true;
+    }
     public TaskResult Submit(SpawnRequest request, out ulong ticket)
     {
         ticket = ++_ticket;
@@ -16,6 +62,8 @@ internal sealed class FakeCalls : GameCalls
     }
     public TaskResult Poll(ulong ticket, out NativeHandle entity)
     {
+        entity = default;
+        if (ticket == 9999) return TaskResult.Pending;
         entity = LastSpawned = new NativeHandle((ulong)++_next, 0);
         return TaskResult.Complete;
     }
@@ -36,7 +84,10 @@ internal sealed class FakeCalls : GameCalls
 // A sparse address space. Addresses outside every region are free pages.
 internal sealed class FakeMemory : IProcessMemory
 {
-    internal sealed record Region(ulong Base, ulong AllocationBase, byte[] Bytes);
+    internal sealed record Region(ulong Base, ulong AllocationBase, byte[] Bytes)
+    {
+        internal uint Protect = 4;
+    }
     internal readonly List<Region> Regions = [];
     internal Action<ulong, int>? BeforeRead;
     internal Func<ulong, bool>? RefuseWrite;
@@ -69,7 +120,7 @@ internal sealed class FakeMemory : IProcessMemory
     {
         info = At(address) is { } region
             ? new() { Base = region.Base, AllocationBase = region.AllocationBase, Size = (ulong)region.Bytes.Length,
-                State = 0x1000, Protect = 4, Type = 0x20000 }
+                State = 0x1000, Protect = region.Protect, Type = 0x20000 }
             : new() { Base = address & ~0xFFFUL, Size = 0x1000, State = 0x10000, Protect = 1 };
         return true;
     }

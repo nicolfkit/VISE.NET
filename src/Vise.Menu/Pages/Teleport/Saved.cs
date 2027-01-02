@@ -19,30 +19,37 @@ internal sealed partial class ShellArea
 
         void Load(string file, string key, List<Spot> list, bool degrees)
         {
+            // Refused as a whole: anything skipped or not understood here would be lost by the next save.
             list.AddRange(_menu.Store.Read(file, root =>
             {
-                var spots = new List<Spot>();
-                foreach (var item in root.GetProperty(key).EnumerateArray().Take(64))
+                // Upstream's saved locations carry a schema version.
+                if (degrees && root.TryGetProperty("schema_version", out var schema))
                 {
-                    if (item.ValueKind != JsonValueKind.Object || !item.TryGetProperty("name", out var label) ||
-                        label.ValueKind != JsonValueKind.String || label.GetString()?.Trim() is not { Length: > 0 and <= 80 } name ||
-                        name.Any(char.IsControl) || !Number(item, "x", out float x) || !Number(item, "y", out float y) ||
-                        !Number(item, "z", out float z) || Region(x, y) == "Out of Bounds") continue;
-                    Number(item, degrees ? "heading_deg" : "heading_rad", out float heading);
+                    JsonStore.Only(root, key, "schema_version");
+                    if (schema.GetInt32() != 1) throw new InvalidDataException("Unknown version.");
+                }
+                else JsonStore.Only(root, key);
+                var spots = new List<Spot>();
+                foreach (var item in root.GetProperty(key).EnumerateArray())
+                {
+                    string turn = degrees ? "heading_deg" : "heading_rad";
+                    JsonStore.Only(item, "name", "x", "y", "z", turn, degrees ? "zone_name" : turn);
+                    string name = item.GetProperty("name").GetString()!.Trim();
+                    float x = Number(item, "x"), y = Number(item, "y"), z = Number(item, "z");
+                    float heading = item.TryGetProperty(turn, out _) ? Number(item, turn) : 0;
+                    if (name.Length is 0 or > 80 || name.Any(char.IsControl) || Region(x, y) == "Out of Bounds" ||
+                        spots.Count >= 64 || item.TryGetProperty("zone_name", out var zone) &&
+                        zone.ValueKind != JsonValueKind.String)
+                        throw new InvalidDataException("Bad entry in " + file);
                     spots.Add(new(name, new(x, y, z), degrees ? heading % 360 * MathF.PI / 180 : heading));
                 }
                 return spots;
             }, new List<Spot>()));
         }
 
-        static bool Number(JsonElement item, string key, out float value)
-        {
-            value = 0;
-            if (!item.TryGetProperty(key, out var n) || n.ValueKind != JsonValueKind.Number ||
-                !n.TryGetSingle(out var v) || !float.IsFinite(v)) return false;
-            value = v;
-            return true;
-        }
+        static float Number(JsonElement item, string key) =>
+            item.GetProperty(key).GetSingle() is var value && float.IsFinite(value)
+                ? value : throw new InvalidDataException("Bad " + key);
     }
 
     private void Commit(List<Spot> list, List<Spot> next, string message)
@@ -51,6 +58,7 @@ internal sealed partial class ShellArea
         if (!_menu.Store.Write(locations ? "saved_locations.json" : "bookmarks.json", w =>
         {
             w.WriteStartObject();
+            if (locations) w.WriteNumber("schema_version", 1);
             w.WriteStartArray(locations ? "locations" : "bookmarks");
             foreach (var spot in next)
             {

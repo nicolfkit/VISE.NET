@@ -1,5 +1,7 @@
 using Vise;
 
+using ViseMenu.Framework;
+
 namespace ViseMenu;
 
 public sealed class Preferences(bool kerosene)
@@ -58,7 +60,14 @@ public sealed class Preferences(bool kerosene)
         "Num 0", "Num 1", "Num 2", "Num 3", "Num 4", "Num 5", "Num 6", "Num 7", "Num 8", "Num 9")]
     public string WaypointKey { get; set; } = kerosene ? "Off" : "F6";
 
-    [Setting("Persist Core Gameplay Toggles", Category = "Persistence")]
+    [Setting("Flight Keys", Category = "Controls", Order = 3,
+        Description = "Keyboard layout of the noclip and freecam movement keys. Auto follows the Windows keyboard.")]
+    [SettingOptions("Auto", "WASD (QWERTY)", "ZQSD (AZERTY)", "WASD (QWERTZ)")]
+    public string FlightKeys { get; set; } = "Auto";
+    internal int FlightKeysIndex => Math.Max(0, Array.IndexOf(KeyLayout.Names, FlightKeys));
+
+    [Setting("Persist Core Gameplay Toggles", Category = "Persistence",
+        Description = "Keep the saved gameplay toggles below across restarts. See Settings > At Start in the menu.")]
     public bool PersistToggles { get; set; } = true;
 
     // Keep the live toggle independent of whether it should survive a reload.

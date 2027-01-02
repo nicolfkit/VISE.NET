@@ -67,7 +67,6 @@ internal static class VehicleModels
     {
         foreach (var variant in Catalogs.VehicleVariants)
             if (variant.PresetHash == preset) return (variant.Display, variant.Model);
-        if (preset == Catalogs.DevilsRope.Preset) return (Catalogs.DevilsRope.Display, "gauntlet4");
         foreach (var model in Catalogs.FactoryModels)
             for (int i = model.First; i < model.First + model.Count; i++)
                 if (Catalogs.FactoryVersions[i].Preset == preset)

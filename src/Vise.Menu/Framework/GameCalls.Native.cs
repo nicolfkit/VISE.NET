@@ -11,7 +11,7 @@ namespace ViseMenu.Framework;
 internal sealed unsafe class NativeGameCalls : GameCalls
 {
     private const string FileName = "vise-menu-native.dll";
-    private const int AbiVersion = 3, TextBytes = 64;
+    private const int AbiVersion = 4, TextBytes = 64;
 
     [StructLayout(LayoutKind.Sequential)]
     private struct Spawn
@@ -28,7 +28,25 @@ internal sealed unsafe class NativeGameCalls : GameCalls
         public int PedIsProtagonist, CollectionReady, RequestPending, KnockedProps;
         public uint Removed, Collection;
         public ulong RequestLow;
-        public uint RequestHigh;
+        public uint RequestHigh, BasePartsApplied;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Info
+    {
+        public uint WeaponKey, ReceiverKey;
+        public NativeHandle Guid, ParentGuid;
+        public int HasWeapon, HasGuid, HasParentGuid, HasObject;
+        public fixed byte Name[128];
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Mod
+    {
+        public uint Item, Slot, Category;
+        public int Owned, Worn, Mounted;
+        public fixed byte Name[128];
+        public fixed byte CategoryName[128];
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -71,7 +89,17 @@ internal sealed unsafe class NativeGameCalls : GameCalls
         internal delegate* unmanaged[Cdecl]<int, int, double, void> FirstPersonTick;
         internal delegate* unmanaged[Cdecl]<int, int, int, nint> FirstPersonStatus;
         internal delegate* unmanaged[Cdecl]<NativeHandle*, uint*, int, int> DressItems, RemoveCategories, OutfitItems;
-        internal delegate* unmanaged[Cdecl]<NativeHandle*, uint, Strip*, int> StripOutfit;
+        internal delegate* unmanaged[Cdecl]<NativeHandle*, uint, int, Strip*, int> StripOutfit;
+        internal delegate* unmanaged[Cdecl]<NativeHandle*, uint, int> ClearResetFlags, Personality;
+        internal delegate* unmanaged[Cdecl]<NativeHandle*, int, int, int> BaseParts;
+        internal delegate* unmanaged[Cdecl]<NativeHandle*, Info*, Mod*, int, int> Customizer;
+        internal delegate* unmanaged[Cdecl]<NativeHandle*, uint, int, Attachment*, int, int> Capture;
+        internal delegate* unmanaged[Cdecl]<NativeHandle*, int, uint, int, NativeHandle*, int> WeaponGuid;
+        internal delegate* unmanaged[Cdecl]<int, NativeHandle*, uint, NativeHandle*, uint*, int*, int> AttachParent;
+        internal delegate* unmanaged[Cdecl]<int, NativeHandle*, uint, NativeHandle*, int*, int> FindChild;
+        internal delegate* unmanaged[Cdecl]<NativeHandle*, NativeHandle*, uint, uint, int> AttachmentAdd;
+        internal delegate* unmanaged[Cdecl]<int, NativeHandle*, int, uint, int> EquipItem;
+        internal delegate* unmanaged[Cdecl]<NativeHandle*, int, NativeHandle*, int, int, uint*, int, int> Components;
         internal delegate* unmanaged[Cdecl]<NativeHandle*, byte*, int, int> ReadPlate;
         internal delegate* unmanaged[Cdecl]<NativeHandle*, byte*, byte*, int, int> SetPlate;
         internal delegate* unmanaged[Cdecl]<NativeHandle*, uint, uint*, int> ModPart;
@@ -164,7 +192,18 @@ internal sealed unsafe class NativeGameCalls : GameCalls
         _f.DressItems = (delegate* unmanaged[Cdecl]<NativeHandle*, uint*, int, int>)E("dress_items");
         _f.RemoveCategories = (delegate* unmanaged[Cdecl]<NativeHandle*, uint*, int, int>)E("remove_categories");
         _f.OutfitItems = (delegate* unmanaged[Cdecl]<NativeHandle*, uint*, int, int>)E("outfit_items");
-        _f.StripOutfit = (delegate* unmanaged[Cdecl]<NativeHandle*, uint, Strip*, int>)E("strip_outfit");
+        _f.StripOutfit = (delegate* unmanaged[Cdecl]<NativeHandle*, uint, int, Strip*, int>)E("strip_outfit");
+        _f.ClearResetFlags = (delegate* unmanaged[Cdecl]<NativeHandle*, uint, int>)E("clear_reset_flags");
+        _f.Personality = (delegate* unmanaged[Cdecl]<NativeHandle*, uint, int>)E("personality_override");
+        _f.BaseParts = (delegate* unmanaged[Cdecl]<NativeHandle*, int, int, int>)E("ensure_base_parts");
+        _f.Customizer = (delegate* unmanaged[Cdecl]<NativeHandle*, Info*, Mod*, int, int>)E("weapon_customizer");
+        _f.Capture = (delegate* unmanaged[Cdecl]<NativeHandle*, uint, int, Attachment*, int, int>)E("capture_attachments");
+        _f.WeaponGuid = (delegate* unmanaged[Cdecl]<NativeHandle*, int, uint, int, NativeHandle*, int>)E("weapon_guid");
+        _f.AttachParent = (delegate* unmanaged[Cdecl]<int, NativeHandle*, uint, NativeHandle*, uint*, int*, int>)E("attach_parent");
+        _f.FindChild = (delegate* unmanaged[Cdecl]<int, NativeHandle*, uint, NativeHandle*, int*, int>)E("find_child");
+        _f.AttachmentAdd = (delegate* unmanaged[Cdecl]<NativeHandle*, NativeHandle*, uint, uint, int>)E("attachment_add");
+        _f.EquipItem = (delegate* unmanaged[Cdecl]<int, NativeHandle*, int, uint, int>)E("equip_item");
+        _f.Components = (delegate* unmanaged[Cdecl]<NativeHandle*, int, NativeHandle*, int, int, uint*, int, int>)E("weapon_components");
         _f.ReadPlate = (delegate* unmanaged[Cdecl]<NativeHandle*, byte*, int, int>)E("read_plate");
         _f.SetPlate = (delegate* unmanaged[Cdecl]<NativeHandle*, byte*, byte*, int, int>)E("set_plate");
         _f.ModPart = (delegate* unmanaged[Cdecl]<NativeHandle*, uint, uint*, int>)E("mod_part");
@@ -322,14 +361,14 @@ internal sealed unsafe class NativeGameCalls : GameCalls
             return (TaskResult)_f.RemoveCategories(&ped, data, categories.Length);
     }
 
-    public TaskResult StripOutfit(NativeHandle ped, uint tag, out OutfitStrip result)
+    public TaskResult StripOutfit(NativeHandle ped, uint tag, bool preserveBaseParts, out OutfitStrip result)
     {
         result = default;
         if (!Ready) return TaskResult.Unavailable;
         Strip strip = default;
-        var status = (TaskResult)_f.StripOutfit(&ped, tag, &strip);
+        var status = (TaskResult)_f.StripOutfit(&ped, tag, preserveBaseParts ? 1 : 0, &strip);
         result = new(strip.PedIsProtagonist != 0, strip.RequestPending != 0, strip.KnockedProps != 0, strip.Removed,
-            strip.Collection, strip.RequestLow, strip.RequestHigh);
+            strip.Collection, strip.RequestLow, strip.RequestHigh, strip.BasePartsApplied);
         return status;
     }
 
@@ -342,6 +381,94 @@ internal sealed unsafe class NativeGameCalls : GameCalls
     }
 
     private static uint[]? Copy(uint* data, int count) => count < 0 ? null : new Span<uint>(data, count).ToArray();
+
+    public TaskResult ClearResetFlags(NativeHandle ped, PlayerResetFlags flags) =>
+        Ready ? (TaskResult)_f.ClearResetFlags(&ped, (uint)flags) : TaskResult.Unavailable;
+
+    public TaskResult OverridePersonality(NativeHandle ped, uint personality) =>
+        Ready ? (TaskResult)_f.Personality(&ped, personality) : TaskResult.Unavailable;
+
+    public TaskResult EnsureBaseParts(NativeHandle ped, bool top, bool bottom) =>
+        Ready ? (TaskResult)_f.BaseParts(&ped, top ? 1 : 0, bottom ? 1 : 0) : TaskResult.Unavailable;
+
+    private static string Utf8(byte* text, int capacity)
+    {
+        var span = new ReadOnlySpan<byte>(text, capacity);
+        int end = span.IndexOf((byte)0);
+        return Encoding.UTF8.GetString(end < 0 ? span : span[..end]);
+    }
+
+    public WeaponCustomizer? Customizer(NativeHandle ped)
+    {
+        if (!Ready) return null;
+        var found = new Mod[512];
+        Info info = default;
+        fixed (Mod* data = found)
+        {
+            int count = _f.Customizer(&ped, &info, data, found.Length);
+            if (count < 0 || info.HasWeapon == 0) return null;
+            var mods = new WeaponMod[Math.Min(count, found.Length)];
+            for (int i = 0; i < mods.Length; i++)
+            {
+                Mod* mod = data + i;
+                mods[i] = new(mod->Item, mod->Slot, mod->Category, mod->Owned != 0, mod->Worn != 0, mod->Mounted != 0,
+                    Utf8(mod->Name, 128), Utf8(mod->CategoryName, 128));
+            }
+            return new(info.WeaponKey, Utf8(info.Name, 128), info.HasGuid != 0 ? info.Guid : default, mods);
+        }
+    }
+
+    public Attachment[]? CaptureAttachments(NativeHandle ped, uint weapon, bool active)
+    {
+        if (!Ready) return null;
+        Attachment* data = stackalloc Attachment[16];
+        int count = _f.Capture(&ped, weapon, active ? 1 : 0, data, 16);
+        return count < 0 ? null : new Span<Attachment>(data, Math.Min(count, 16)).ToArray();
+    }
+
+    public NativeHandle? WeaponGuid(NativeHandle ped, int inventory, uint weapon, bool active)
+    {
+        if (!Ready) return null;
+        NativeHandle guid = default;
+        return (TaskResult)_f.WeaponGuid(&ped, inventory, weapon, active ? 1 : 0, &guid) == TaskResult.Complete
+            ? guid : null;
+    }
+
+    public NativeHandle AttachParent(int inventory, NativeHandle weapon, uint item)
+    {
+        if (!Ready) return weapon;
+        NativeHandle parent = default;
+        uint receiver = 0;
+        int isReceiver = 0;
+        return (TaskResult)_f.AttachParent(inventory, &weapon, item, &parent, &receiver, &isReceiver) ==
+            TaskResult.Complete ? parent : weapon;
+    }
+
+    public (NativeHandle Guid, bool Worn)? FindChild(int inventory, NativeHandle parent, uint item)
+    {
+        if (!Ready) return null;
+        NativeHandle child = default;
+        int worn = 0;
+        return (TaskResult)_f.FindChild(inventory, &parent, item, &child, &worn) == TaskResult.Complete
+            ? (child, worn != 0) : null;
+    }
+
+    public bool AddAttachment(NativeHandle ped, NativeHandle parent, uint item, uint slot) =>
+        Ready && (TaskResult)_f.AttachmentAdd(&ped, &parent, item, slot) == TaskResult.Complete;
+
+    private const uint AttachReason = 0xE5191663; // VM_ATTACH_REASON
+
+    public bool EquipItem(int inventory, NativeHandle item, bool equip) =>
+        Ready && (TaskResult)_f.EquipItem(inventory, &item, equip ? 1 : 0, AttachReason) == TaskResult.Complete;
+
+    public bool WeaponComponents(NativeHandle ped, int inventory, NativeHandle weapon, bool active, bool add,
+        ReadOnlySpan<uint> items)
+    {
+        if (!Ready || items.Length == 0) return false;
+        fixed (uint* data = items)
+            return (TaskResult)_f.Components(&ped, inventory, &weapon, active ? 1 : 0, add ? 1 : 0, data,
+                Math.Min(items.Length, 16)) == TaskResult.Complete;
+    }
 
     public string? ReadPlate(NativeHandle vehicle)
     {

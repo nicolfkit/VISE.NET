@@ -28,6 +28,13 @@ internal sealed class JsonStore(ViseContext context)
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
     }
 
+    // For parsers: a property this version does not know would be lost by the next save.
+    internal static void Only(JsonElement obj, params string[] names)
+    {
+        foreach (var property in obj.EnumerateObject())
+            if (!names.Contains(property.Name)) throw new InvalidDataException("Unknown property " + property.Name);
+    }
+
     private string FilePath(string name)
     {
         if (!name.EndsWith(".json", StringComparison.OrdinalIgnoreCase) || name.Length is < 6 or > 128 ||
@@ -47,7 +54,7 @@ internal sealed class JsonStore(ViseContext context)
             byte[] bytes = File.ReadAllBytes(path);
             _seen[name] = SHA256.HashData(bytes);
             using var stream = new MemoryStream(bytes);
-            using var doc = JsonDocument.Parse(stream);
+            using var doc = JsonDocument.Parse(stream, new() { AllowDuplicateProperties = false });
             T value = parse(doc.RootElement);
             _unreadable.Remove(name);
             return value;
@@ -61,9 +68,9 @@ internal sealed class JsonStore(ViseContext context)
         }
     }
 
-    // verify gets the finished document and throws to keep the old file.
-    internal bool Write(string name, Action<Utf8JsonWriter> write, Action<JsonElement>? verify = null,
-        bool onlyIfUnchanged = false)
+    // verify gets the finished document and throws to keep the old file. A file that changed on disk
+    // since it was read or written here is never replaced.
+    internal bool Write(string name, Action<Utf8JsonWriter> write, Action<JsonElement>? verify = null)
     {
         string path = FilePath(name);
         // Fixing or removing the file and reloading the mod makes it writable again.
@@ -90,7 +97,7 @@ internal sealed class JsonStore(ViseContext context)
                 using var doc = JsonDocument.Parse(stream);
                 verify(doc.RootElement);
             }
-            if (onlyIfUnchanged && !Unchanged(name))
+            if (!Unchanged(name))
             {
                 context.Log($"Not saving {name}: it changed on disk. Reload the menu to use the new file.", LogLevel.Warn);
                 return false;
@@ -123,15 +130,22 @@ internal sealed class Favorites(JsonStore store)
     private const string FileName = "favorites.json";
     private readonly Dictionary<string, List<string>> _groups = store.Read(FileName, Parse, new(StringComparer.OrdinalIgnoreCase));
 
+    // Refused as a whole: anything skipped here would be lost by the next save.
     private static Dictionary<string, List<string>> Parse(JsonElement root)
     {
         var groups = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
         foreach (var group in root.EnumerateObject())
         {
-            if (group.Value.ValueKind != JsonValueKind.Array) continue;
-            groups[group.Name] = group.Value.EnumerateArray().Where(v => v.ValueKind == JsonValueKind.String)
-                .Select(v => v.GetString()!.Trim().ToLowerInvariant()).Where(s => s.Length > 0)
-                .Distinct().Take(Capacity).ToList();
+            var items = new List<string>();
+            foreach (var value in group.Value.EnumerateArray())
+            {
+                if (value.ValueKind != JsonValueKind.String) throw new InvalidDataException("A favorite is not text.");
+                string id = value.GetString()!.Trim().ToLowerInvariant();
+                if (id.Length == 0 || items.Contains(id) || items.Count >= Capacity)
+                    throw new InvalidDataException("Bad favorite in " + group.Name);
+                items.Add(id);
+            }
+            if (!groups.TryAdd(group.Name, items)) throw new InvalidDataException("Repeated group " + group.Name);
         }
         return groups;
     }

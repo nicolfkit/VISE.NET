@@ -48,7 +48,7 @@ internal static unsafe class MockHost
     public static readonly List<(ulong Hash, ulong[] Args)> WatchedCalls = [];
     public static readonly HashSet<ulong> Watch = [];
     // Fixtures set these with a "qa.native" event carrying the hash and then each return slot.
-    private static readonly Dictionary<ulong, ulong[]> returns = [];
+    internal static readonly Dictionary<ulong, ulong[]> returns = [];
     public static int HudCount => hud.Count;
     public static int KeyCount => keys.Count;
     public static int TickCount => ticks.Count;

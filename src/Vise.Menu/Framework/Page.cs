@@ -18,6 +18,8 @@ internal sealed record Row(string Label, string Help, RowKind Kind, Func<string>
     string Aliases = "")
 {
     internal Picture Picture { get; init; }
+    // What the row acts on, where its id, which follows the label, does not say it.
+    internal string? Identity { get; init; }
     internal bool Selectable => Kind is not (RowKind.Section or RowKind.Status);
 }
 

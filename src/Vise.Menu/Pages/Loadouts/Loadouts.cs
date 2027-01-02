@@ -38,25 +38,55 @@ internal sealed class LoadoutsArea : IMenuArea
         public uint paint_secondary_mod_hash { get; init; }
         public float fast_run_mult { get; init; } = 1;
         public uint primary_weapon_hash { get; init; }
+        public Attachment[] primary_weapon_attachments { get; init; } = [];
         public bool has_position { get; init; }
         public float pos_x { get; init; }
         public float pos_y { get; init; }
         public float pos_z { get; init; }
         public float heading_rad { get; init; }
+        // The entry as read. Saved entries never change, so it is written back whole.
+        public JsonElement? Raw { get; init; }
     }
 
     private static string Clean(string? text, int length = 64) =>
         new string((text ?? "").Where(c => !char.IsControl(c)).Take(length).ToArray()).Trim();
 
+    // Root properties this version does not know, written back as they were.
+    private Dictionary<string, JsonElement> _rest = [];
+
+    // The whole file is refused when any part of it is wrong. Entries are kept as written, and cleaned
+    // up only when a preset is applied.
+    private static List<Preset> ParseFile(JsonElement root)
+    {
+        if (root.TryGetProperty("version", out var version) && version.GetInt32() != 1)
+            throw new InvalidDataException("Unknown version.");
+        var presets = root.GetProperty("loadouts").EnumerateArray().Select(Parse).ToList();
+        if (presets.Count > Capacity) throw new InvalidDataException("Too many loadouts.");
+        return presets;
+    }
+
     private static Preset Parse(JsonElement e)
     {
-        string Text(string key) => e.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString()! : "";
-        bool Flag(string key) => e.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.True;
-        float Number(string key, float fallback = 0) =>
-            e.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetSingle(out float f) ? f : fallback;
-        uint Hash(string key) =>
-            e.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetUInt32(out uint u) ? u : 0;
-        return new()
+        var rest = e.EnumerateObject().ToDictionary(p => p.Name, p => p.Value, StringComparer.Ordinal);
+        bool Take(string key, out JsonElement value) => rest.Remove(key, out value);
+        string Text(string key)
+        {
+            if (!Take(key, out var v)) return "";
+            return v.ValueKind == JsonValueKind.String ? v.GetString()! : throw new InvalidDataException("Bad " + key);
+        }
+        bool Flag(string key) => Take(key, out var v) && v.GetBoolean();
+        float Number(string key, float fallback = 0)
+        {
+            if (!Take(key, out var v)) return fallback;
+            return v.GetSingle() is var f && float.IsFinite(f) ? f : throw new InvalidDataException("Bad " + key);
+        }
+        uint Hash(string key) => Take(key, out var v) ? v.GetUInt32() : 0;
+        // Absent in files written before attachments were saved.
+        Attachment[] Parts() => Take("primary_weapon_attachments", out var list)
+            ? list.EnumerateArray().Select(a => new Attachment(a.GetProperty("item").GetUInt32(),
+                a.GetProperty("slot").GetUInt32())).ToArray()
+            : [];
+        var preset = new Preset
         {
             name = Text("name"), vehicle_model = Text("vehicle_model"),
             vehicle_display_name = Text("vehicle_display_name"), paint_preset_name = Text("paint_preset_name"),
@@ -68,8 +98,11 @@ internal sealed class LoadoutsArea : IMenuArea
             paint_secondary_mod_hash = Hash("paint_secondary_mod_hash"),
             fast_run_mult = Number("fast_run_mult", 1), primary_weapon_hash = Hash("primary_weapon_hash"),
             has_position = Flag("has_position"), pos_x = Number("pos_x"), pos_y = Number("pos_y"),
-            pos_z = Number("pos_z"), heading_rad = Number("heading_rad")
+            pos_z = Number("pos_z"), heading_rad = Number("heading_rad"),
+            primary_weapon_attachments = Parts()
         };
+        if (Clean(preset.name).Length == 0) throw new InvalidDataException("A loadout has no name.");
+        return preset with { Raw = e.Clone() };
     }
 
     private static Preset Sanitize(Preset p)
@@ -80,6 +113,7 @@ internal sealed class LoadoutsArea : IMenuArea
         return p with
         {
             name = Clean(p.name),
+            primary_weapon_attachments = AttachmentLogic.Sanitize(p.primary_weapon_hash, p.primary_weapon_attachments),
             vehicle_model = model,
             vehicle_display_name = display.Length > 0 ? display : model,
             paint_preset_name = Clean(p.paint_preset_name, 48),
@@ -93,9 +127,13 @@ internal sealed class LoadoutsArea : IMenuArea
     public void Register(Menu menu)
     {
         _menu = menu;
-        _presets.AddRange(menu.Store.Read(FileName, root => root.GetProperty("loadouts").EnumerateArray()
-            .Take(Capacity).Select(e => Sanitize(Parse(e)))
-            .Where(p => p.name.Length > 0).ToList(), []));
+        _presets.AddRange(menu.Store.Read(FileName, root =>
+        {
+            var presets = ParseFile(root);
+            _rest = root.EnumerateObject().Where(p => p.Name is not ("version" or "loadouts"))
+                .ToDictionary(p => p.Name, p => p.Value.Clone(), StringComparer.Ordinal);
+            return presets;
+        }, []));
         _list = menu.Root(140, "loadouts", "LOADOUT PRESETS", "Loadout Presets",
             "Save, apply, and delete JSON-backed vehicle/player loadouts.");
         _delete = menu.Add("loadouts_delete", "DELETE LOADOUT");
@@ -111,15 +149,21 @@ internal sealed class LoadoutsArea : IMenuArea
     }
 
     // Written and read by hand so no serializer cache keeps the mod's types alive across a reload.
-    private bool Save()
+    // The list in memory changes only when the new one is on disk.
+    private bool Commit(List<Preset> next)
     {
-        return _menu.Store.Write(FileName, json =>
+        if (!_menu.Store.Write(FileName, json =>
         {
             json.WriteStartObject();
             json.WriteNumber("version", 1);
             json.WriteStartArray("loadouts");
-            foreach (var p in _presets)
+            foreach (var p in next)
             {
+                if (p.Raw is { } raw)
+                {
+                    raw.WriteTo(json);
+                    continue;
+                }
                 json.WriteStartObject();
                 json.WriteString("name", p.name);
                 json.WriteString("vehicle_model", p.vehicle_model);
@@ -137,6 +181,15 @@ internal sealed class LoadoutsArea : IMenuArea
                 json.WriteNumber("paint_primary_mod_hash", p.paint_primary_mod_hash);
                 json.WriteNumber("paint_secondary_mod_hash", p.paint_secondary_mod_hash);
                 json.WriteNumber("primary_weapon_hash", p.primary_weapon_hash);
+                json.WriteStartArray("primary_weapon_attachments");
+                foreach (var a in p.primary_weapon_attachments)
+                {
+                    json.WriteStartObject();
+                    json.WriteNumber("item", a.Item);
+                    json.WriteNumber("slot", a.Slot);
+                    json.WriteEndObject();
+                }
+                json.WriteEndArray();
                 json.WriteNumber("fast_run_mult", p.fast_run_mult);
                 json.WriteNumber("pos_x", p.pos_x);
                 json.WriteNumber("pos_y", p.pos_y);
@@ -145,8 +198,16 @@ internal sealed class LoadoutsArea : IMenuArea
                 json.WriteEndObject();
             }
             json.WriteEndArray();
+            foreach (var (key, value) in _rest)
+            {
+                json.WritePropertyName(key);
+                value.WriteTo(json);
+            }
             json.WriteEndObject();
-        });
+        }, root => ParseFile(root))) return false;
+        _presets.Clear();
+        _presets.AddRange(next);
+        return true;
     }
 
     private Preset Capture()
@@ -172,7 +233,11 @@ internal sealed class LoadoutsArea : IMenuArea
             };
             var weapon = new NativeOut<uint>();
             if (Context.Call(GET_CURRENT_PED_WEAPON, ped, weapon, 0, false).Bool)
-                snapshot = snapshot with { primary_weapon_hash = weapon.Value };
+                snapshot = snapshot with
+                {
+                    primary_weapon_hash = weapon.Value,
+                    primary_weapon_attachments = _menu.Calls.CaptureAttachments(ped, weapon.Value, true) ?? []
+                };
         }
         var vehicle = _menu.Entities.Vehicle(ped);
         if (vehicle.IsValid)
@@ -199,20 +264,25 @@ internal sealed class LoadoutsArea : IMenuArea
     private void SaveCurrent()
     {
         var snapshot = Capture();
-        if (_presets.Count >= Capacity) _presets.RemoveAt(0);
-        _presets.Add(snapshot);
-        _menu.Toast(Save() ? "Saved loadout: " + snapshot.name : "Saved loadout (disk write failed): " + snapshot.name);
+        var next = _presets.ToList();
+        if (next.Count >= Capacity) next.RemoveAt(0);
+        next.Add(snapshot);
+        _menu.Toast(Commit(next) ? "Saved loadout: " + snapshot.name : "Could not save the loadout: " + snapshot.name);
         Rebuild();
     }
 
-    private void Apply(Preset preset)
+    private void Apply(Preset saved)
     {
+        var preset = Sanitize(saved);
         var ped = _menu.Player();
         if (!ped.IsValid)
         {
             _menu.Toast("Player ped unavailable");
             return;
         }
+        // An acquisition still in the game's hands would change the weapons after this loadout did. Nothing
+        // else of the preset is applied then.
+        if (preset.primary_weapon_hash != 0 && WeaponArea.Acquirer(_menu)?.ReleaseWeapons() == false) return;
         _menu.Settings.NeverWanted = preset.never_wanted;
         (_menu.Settings.GodMode, _menu.Settings.SuperJump, _menu.Settings.FastRun) =
             (preset.god_mode, preset.super_jump, preset.fast_run_mult);
@@ -224,9 +294,13 @@ internal sealed class LoadoutsArea : IMenuArea
         if (preset.primary_weapon_hash != 0)
         {
             if (Context.Call(HAS_PED_GOT_WEAPON, ped, preset.primary_weapon_hash, 0, false).Bool)
+            {
                 Context.Call(SET_CURRENT_PED_WEAPON, ped, preset.primary_weapon_hash, true, 0, false, false, 0);
-            else WeaponArea.Acquirer(_menu)?.Acquire("",
-                new LoadoutWeapon(preset.primary_weapon_hash, preset.name + " weapon", 250));
+                WeaponArea.Acquirer(_menu)?.Reattach(ped, new(preset.primary_weapon_hash, preset.name + " weapon", 250,
+                    preset.primary_weapon_attachments));
+            }
+            else WeaponArea.Acquirer(_menu)?.Acquire("", new LoadoutWeapon(preset.primary_weapon_hash,
+                preset.name + " weapon", 250, preset.primary_weapon_attachments));
         }
         var vehicle = _menu.Entities.Vehicle(ped);
         if (vehicle.IsValid)
@@ -249,9 +323,9 @@ internal sealed class LoadoutsArea : IMenuArea
 
     private void Delete(Preset preset)
     {
-        if (!_presets.Remove(preset)) return;
-        Save();
-        _menu.Toast("Deleted loadout: " + preset.name);
+        var next = _presets.ToList();
+        if (!next.Remove(preset)) return;
+        _menu.Toast(Commit(next) ? "Deleted loadout: " + preset.name : "Could not delete loadout: " + preset.name);
         Rebuild();
     }
 
@@ -290,9 +364,7 @@ internal sealed class LoadoutsArea : IMenuArea
         page.Section("DANGER ZONE");
         page.Action("Clear All Loadouts", "Removes all saved loadout presets from loadouts.json.", () =>
         {
-            _presets.Clear();
-            Save();
-            _menu.Toast("Cleared all saved loadouts");
+            _menu.Toast(Commit([]) ? "Cleared all saved loadouts" : "Could not clear the saved loadouts");
             Rebuild();
         }, confirm: true, badge: "CLEAR");
     }

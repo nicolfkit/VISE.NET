@@ -53,10 +53,22 @@ internal sealed partial class Menu
         }
     }
 
+    // The stock row behind a submenu row that opens a vehicle version picker.
+    internal static string? VersionsRow(Row? row) => row is { Kind: RowKind.Submenu, Target: { } target } &&
+        target.StartsWith("veh_versions_", StringComparison.Ordinal) ? target + "/" + Slug(row.Label) : null;
+
     internal Row? FindRow(string rowId)
     {
         int slash = rowId.LastIndexOf('/');
         if (slash <= 0 || Build(rowId[..slash]) is not { } page) return null;
-        return Identified(page).FirstOrDefault(r => r.Id == rowId).Row;
+        var found = Identified(page).FirstOrDefault(r => r.Id == rowId).Row;
+        // A model row now opens its version picker. Running it means spawning the stock vehicle.
+        if (VersionsRow(found) is { } stock) return FindRow(stock);
+        // Variant rows that moved from a class page into their model's picker keep their bindings.
+        if (found == null && rowId.StartsWith("veh_cat_", StringComparison.Ordinal))
+            foreach (var variant in Data.Catalogs.VehicleVariants)
+                if (variant.Category == rowId[..slash] && Slug(variant.Display) == rowId[(slash + 1)..])
+                    return FindRow($"veh_versions_{variant.Model}/{rowId[(slash + 1)..]}");
+        return found;
     }
 }

@@ -18,6 +18,8 @@ internal sealed partial class ShellArea
         page.Rows.Add(new("Teleport to Waypoint", "Stream collision and probe ground at your map waypoint.",
             RowKind.Action, () => _menu.Settings.WaypointKey == "Off" ? "TP" : _menu.Settings.WaypointKey,
             _ => _menu.Waypoint.FromMap()));
+        page.Toggle("Always Teleport to Waypoint", "Automatically teleports you the moment you place a new map waypoint.",
+            () => _autoWaypoint, v => _autoWaypoint = v);
         page.Action("Teleport to Nearest Road", "Use the nearest road node and its heading.", NearestRoad, badge: "ROAD");
         page.Submenu("Quick Teleport Presets", "Leonida landmarks, sky overlooks and cardinal hops.", "tp_presets");
         page.Submenu("World POIs & Shops", "Search shops, safehouses and other landmarks.", "tp_pois");
@@ -50,6 +52,32 @@ internal sealed partial class ShellArea
                     else set(Math.Clamp(get() + step * d, min, max));
                 }, Fraction: () => (float)(get() - min) / (max - min)));
         }
+    }
+
+    private bool _autoWaypoint;
+    // The last waypoint seen. Null until the first look after the row was switched on.
+    private (bool Active, Vector3 Point)? _lastWaypoint;
+
+    // Port of upstream waypoint_tp_logic: switching the row on never fires for a pin already on the map.
+    private void PollWaypoint()
+    {
+        if (!_autoWaypoint)
+        {
+            _lastWaypoint = null;
+            return;
+        }
+        if (!Context.Call(IS_WAYPOINT_ACTIVE).Bool)
+        {
+            _lastWaypoint = (false, default);
+            return;
+        }
+        var result = Context.Call(GET_WAYPOINT_COORDS);
+        if (result.Count < 2 || !Entities.Finite(result.Vector)) return;
+        bool placed = _lastWaypoint is { } last && (!last.Active || Vector3.Distance(last.Point, result.Vector) > 1);
+        // Keep the pin pending while a teleport runs or the player cannot be moved.
+        if (placed && (_menu.Waypoint.Active || !_menu.GameplayReady())) return;
+        _lastWaypoint = (true, result.Vector);
+        if (placed) _menu.Waypoint.FromMap();
     }
 
     private bool Current(out NativeHandle target, out Vector3 position)

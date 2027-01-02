@@ -32,7 +32,7 @@ Pause menu entries, function hooks and native Linux runners are outside the curr
 - A runner with VISE already installed (ABI 1.10 or later in the 1.x series).
 - The .NET 10 x64 runtime. The installer includes it.
 
-VISE.NET has been checked against VISE 1.2.0, whose `vise.h` (ABI 1.11) is the one vendored here. It also still loads on VISE 1.1.0; features added in ABI 1.11, such as `HudFrame.GameBackdrop`, fall back there. A daily GitHub workflow compares the newest VISE release with `third_party/vise/` and opens an issue when there is something to review. Run `bash tools/check-upstream.sh` to check by hand. The check covers the plugin interface, not new VISE Menu features, which have to be ported separately.
+VISE.NET has been checked against VISE 1.3.0, whose `vise.h` (ABI 1.11) is the one vendored here. It also still loads on VISE 1.1.0; features added in ABI 1.11, such as `HudFrame.GameBackdrop`, fall back there. A daily GitHub workflow compares the newest VISE release with `third_party/vise/` and opens an issue when there is something to review. Run `bash tools/check-upstream.sh` to check by hand. The check covers the plugin interface, not new VISE Menu features, which have to be ported separately.
 
 ## Install
 
@@ -133,7 +133,7 @@ Create a folder called `ClockMod` and save this as `ClockMod.csproj`:
     <EnableDynamicLoading>true</EnableDynamicLoading>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="VISE.NET" Version="0.5.0" />
+    <PackageReference Include="VISE.NET" Version="0.6.0" />
   </ItemGroup>
 </Project>
 ```
@@ -237,7 +237,7 @@ Check `Status` and `Count` before reading `Int32`, `UInt32`, `Bool`, `Float`, `H
 
 Build the [menu mod](src/Vise.Menu/README.md) with `dotnet publish src/Vise.Menu -c Release -o out/ViseMenu`. Copy the contents to `dotnet/mods/ViseMenu/`. It requires target build 1.0.2.1 and natives. Use **Insert** or **F4**, arrow keys or numpad, **Enter**, **Backspace**, and **/** to search the current page. **F6** teleports to the map waypoint. With Kerosene installed the defaults are Insert alone and waypoint teleport off.
 
-This first area covers Wanted Level and Criminal Record & Heat. Settings include five themes, layout, keys and persistence. The manager saves preferences to `dotnet/config/ViseMenu.json`. Additional per-mod files go under `Context.ConfigDirectory`, here `dotnet/config/ViseMenu/`. A leftover `config.applying` from an interrupted startup disables saved gameplay toggles. See [parity](src/Vise.Menu/PARITY.md) and [credits](src/Vise.Menu/NOTICES.md).
+It follows upstream's VISE Menu 1.3.0, without what needs upstream's own overlay (see [parity](src/Vise.Menu/PARITY.md)); it has not been tested in the game. Settings include five themes, layout, keys, persistence and what each toggle does at start. The manager saves preferences to `dotnet/config/ViseMenu.json`. Additional per-mod files go under `Context.ConfigDirectory`, here `dotnet/config/ViseMenu/`. A leftover `config.applying` from an interrupted startup stops toggles from being switched on at start. See [parity](src/Vise.Menu/PARITY.md) and [credits](src/Vise.Menu/NOTICES.md).
 
 ## Rules for mod authors
 

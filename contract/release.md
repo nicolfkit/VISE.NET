@@ -1,6 +1,6 @@
 # Release assets
 
-Tag `v<version>`, where `<version>` is `<Version>` in Directory.Build.props (now 0.5.0).
+Tag `v<version>`, where `<version>` is `<Version>` in Directory.Build.props (now 0.6.0).
 Repository: https://github.com/nicolfkit/VISE.NET. All assets are attached to that GitHub release.
 
 | Asset | Contents |

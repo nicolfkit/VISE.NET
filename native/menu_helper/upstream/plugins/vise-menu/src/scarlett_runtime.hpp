@@ -3,10 +3,12 @@
 #include "natives.hpp"
 #include "vehicle_factory_read.hpp"
 #include "object_ped_catalog.hpp"
+#include "weapon_loadout_logic.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cstring>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -218,6 +220,78 @@ void clear_vehicle_theft_and_alarm_state(const natives::Invoker& inv,
                                          uint32_t weapon_key,
                                          uint32_t ammo_quantity) noexcept;
 
+// Binary-verified 1.0.2.1 CInventory AddItemTx pipeline (0x05A76220 / 0x02ED9CF0 /
+// 0x02EDA0D0 / 0x02EB9FB0 / 0x01B111B0 / 0x00BFE920, prologue-verified & SEH-guarded)
+// used by INVENTORY::_INVENTORY_ADD_ITEM_BY_GUID (0x03EAE9C0) to create & attach
+// weapon component child items under a target ped's 16-byte script weapon GUID.
+[[nodiscard]] bool inventory_child_add_ready() noexcept;
+[[nodiscard]] bool submit_inventory_child_item(vise::NativeHandle ped,
+                                               const uint64_t parent_guid[2],
+                                               uint32_t item_hash,
+                                               uint32_t slot_hash = 0u,
+                                               uint32_t reason = kWeaponAttachmentAddReason) noexcept;
+// Validates a transaction ID returned by INVENTORY_EQUIP_ITEM_WITH_GUID against
+// 0, -1, and the live 1.0.2.1 no_transaction_id sentinel (0x0AB3CD80).
+[[nodiscard]] bool is_valid_inventory_tx(int32_t tx_id) noexcept;
+// Mounts missing weapon components directly on the ped's live CWeaponObject via
+// WEAPON::_ADD_WEAPON_OBJECT_COMPONENTS (0x7EB4D8252084C7E1, stub 0x04A7E7C0).
+[[nodiscard]] bool apply_weapon_object_components(const natives::Invoker& inv,
+                                                  vise::NativeHandle ped,
+                                                  int32_t inv_id,
+                                                  const uint64_t weapon_guid[2],
+                                                  bool is_active,
+                                                  const std::vector<uint32_t>& component_hashes) noexcept;
+// Removes weapon components directly from the ped's live CWeaponObject via
+// WEAPON::_REMOVE_WEAPON_OBJECT_COMPONENTS (0x6F96CA1470CDD36D, stub 0x04A8D4A0)
+// with fallback to WEAPON::_REMOVE_WEAPON_OBJECT_COMPONENT (0x097C22FBD51D88D4).
+[[nodiscard]] bool remove_weapon_object_components(const natives::Invoker& inv,
+                                                   vise::NativeHandle ped,
+                                                   int32_t inv_id,
+                                                   const uint64_t weapon_guid[2],
+                                                   bool is_active,
+                                                   const std::vector<uint32_t>& component_hashes) noexcept;
+
+// Resolves a game text label via VISE::_GET_TEXT_LABEL (0x5649534554584C47).
+// Returns empty string when unavailable or unknown.
+[[nodiscard]] std::string resolve_game_text_label(const natives::Invoker& inv,
+                                                  uint32_t label_hash) noexcept;
+
+// Inspects the player's currently held weapon, discovers all compatible gun-shop
+// attachments via *0x0ABB8E50 (set 0x782D43DB) + ITEMDATABASE_GET_DEFAULT_ITEM_SLOT,
+// resolves localized names via *0x0ABB75A0 + VISE::_GET_TEXT_LABEL, and checks
+// owned/worn/mounted status on CInventory + CWeaponObject.
+[[nodiscard]] WeaponCustomizerSnapshot inspect_current_weapon_customizer(
+    const natives::Invoker& inv,
+    vise::NativeHandle ped) noexcept;
+
+// Weapon inventory GUID & attachment capture/lookup helpers (1.0.2.1).
+[[nodiscard]] bool resolve_ped_weapon_guid(const natives::Invoker& inv,
+                                           vise::NativeHandle ped,
+                                           int32_t inv_id,
+                                           uint32_t weapon_key,
+                                           bool is_active,
+                                           uint64_t out_guid[2]) noexcept;
+[[nodiscard]] std::vector<WeaponAttachment> capture_ped_weapon_attachments(
+    const natives::Invoker& inv,
+    vise::NativeHandle ped,
+    uint32_t weapon_key,
+    bool is_active) noexcept;
+[[nodiscard]] bool find_inventory_child_guid(const natives::Invoker& inv,
+                                             int32_t inv_id,
+                                             const uint64_t parent_guid[2],
+                                             uint32_t item_hash,
+                                             uint64_t out_child_guid[2],
+                                             bool* out_worn = nullptr) noexcept;
+// Resolves the actual CInventory parent GUID under which weapon attachments live
+// (the worn/matching slot-0x8FC3C407 receiver child GUID when present, else weapon_guid).
+[[nodiscard]] bool resolve_weapon_attach_parent_guid(const natives::Invoker& inv,
+                                                     int32_t inv_id,
+                                                     const uint64_t weapon_guid[2],
+                                                     uint32_t item_hash,
+                                                     uint64_t out_parent_guid[2],
+                                                     uint32_t* out_receiver_item = nullptr,
+                                                     bool* out_parent_is_receiver = nullptr) noexcept;
+
 // ---------------------------------------------------------------------------
 // Entity Visibility (SET_ENTITY_ALPHA + visibility component safe wrapper)
 // ---------------------------------------------------------------------------
@@ -236,6 +310,7 @@ inline constexpr uint8_t kPlayerResetExplosiveMelee = 0x04u;
 inline constexpr uint8_t kPlayerResetSuperJump      = 0x08u;
 
 [[nodiscard]] bool apply_player_reset_flags(vise::NativeHandle ped, uint8_t flag_mask) noexcept;
+[[nodiscard]] bool clear_player_reset_flags(vise::NativeHandle ped, uint8_t flag_mask) noexcept;
 
 // Writes ped animation/root-motion move rate directly into CPed move component (+0x1D1C float, +0x1D20 latch)
 // via CPedECS getter 0x04D9F7C0, bypassing SET_PED_MOVE_RATE_OVERRIDE's 1.15f reject guard in 1.0.2.1.
@@ -465,6 +540,70 @@ struct PaintModItem {
     uint8_t b = 0u;
 };
 
+// Managed script arrays store count, capacity, and element stride at +0x08.
+// Inline elements begin at +0x28. Paint and preset slots are packed u32 (stride 4)
+// or wide u64 (stride 8, hash in the low 32 bits). Emergency and service vehicles
+// use the wide layout.
+enum class ManagedHashStride : uint8_t {
+    Reject = 0,
+    PackedU32,
+    WideU64,
+};
+
+[[nodiscard]] inline ManagedHashStride classify_managed_hash_stride(uint32_t count,
+                                                                    uint32_t capacity,
+                                                                    uint32_t stride) noexcept {
+    if (count == 0u || count > capacity || count > 4096u) {
+        return ManagedHashStride::Reject;
+    }
+    if (stride == sizeof(uint32_t)) {
+        return ManagedHashStride::PackedU32;
+    }
+    if (stride == sizeof(uint64_t)) {
+        return ManagedHashStride::WideU64;
+    }
+    return ManagedHashStride::Reject;
+}
+
+// `image` is a local copy of the managed array (header at +0x08, elements at +0x28).
+// Returns false when the header is unusable or the buffer is shorter than the payload.
+[[nodiscard]] inline bool collect_managed_slot_hashes(const uint8_t* image,
+                                                      std::size_t image_bytes,
+                                                      std::vector<uint32_t>& out) {
+    out.clear();
+    if (image == nullptr || image_bytes < 0x28u) {
+        return false;
+    }
+    uint32_t count = 0u;
+    uint32_t capacity = 0u;
+    uint32_t stride = 0u;
+    std::memcpy(&count, image + 0x08u, sizeof(count));
+    std::memcpy(&capacity, image + 0x0Cu, sizeof(capacity));
+    std::memcpy(&stride, image + 0x10u, sizeof(stride));
+    const ManagedHashStride kind = classify_managed_hash_stride(count, capacity, stride);
+    if (kind == ManagedHashStride::Reject) {
+        return false;
+    }
+    const std::size_t elem = kind == ManagedHashStride::WideU64 ? sizeof(uint64_t) : sizeof(uint32_t);
+    const std::size_t payload_bytes = static_cast<std::size_t>(count) * elem;
+    if (image_bytes < 0x28u + payload_bytes) {
+        return false;
+    }
+    const uint8_t* payload = image + 0x28u;
+    if (kind == ManagedHashStride::PackedU32) {
+        out.resize(count);
+        std::memcpy(out.data(), payload, payload_bytes);
+        return true;
+    }
+    out.reserve(count);
+    for (uint32_t i = 0u; i < count; ++i) {
+        uint64_t wide = 0u;
+        std::memcpy(&wide, payload + static_cast<std::size_t>(i) * sizeof(uint64_t), sizeof(wide));
+        out.push_back(static_cast<uint32_t>(wide));
+    }
+    return true;
+}
+
 // Pure helper: selects the PaintModItem closest to (r, g, b) in Euclidean RGB space,
 // preferring items matching preferred_slot_hash when non-zero.
 [[nodiscard]] bool find_closest_paint_mod_item(const std::vector<PaintModItem>& items,
@@ -680,7 +819,8 @@ struct AsyncEntityTask {
 [[nodiscard]] inline vise::NativeCall make_vehicle_create_task_call(uint64_t model,
                                                                      vise::Vec3 pos,
                                                                      float heading_rad,
-                                                                     uint32_t token) noexcept {
+                                                                     uint32_t token,
+                                                                     bool preset_hash_mode = false) noexcept {
     vise::NativeCall call{};
     call.push_u64(model);
     call.push_u64(0u);
@@ -689,7 +829,7 @@ struct AsyncEntityTask {
     call.push_vec3(pos);
     call.push_f32(heading_rad);
     call.push_u64(0x10100u);
-    call.push_u64(0u);
+    call.push_u64(preset_hash_mode ? 0x0001000000000000ull : 0u);
     call.push_u64(0u);
     call.push_u64(0xBF80000000000000ull);
     call.push_u64(0u);
@@ -703,7 +843,8 @@ struct AsyncEntityTask {
                                               vise::Vec3 pos,
                                               float heading_rad,
                                               AsyncEntityTask& out_task,
-                                              std::string* out_reason = nullptr) noexcept;
+                                              std::string* out_reason = nullptr,
+                                              bool preset_hash_mode = false) noexcept;
 
 // WEAPON::_CREATE_WEAPON_OBJECT_ASYNC copies a 0x90-byte setup block, then
 // reads the cancellation token and script result type from cells 18 and 19.
@@ -877,6 +1018,7 @@ struct OutfitSlotStripResult {
     bool knocked_props = false;
     uint32_t inspected = 0u;
     uint32_t removed = 0u;
+    uint32_t base_parts_applied = 0u;
     uint32_t collection = 0xFFFFFFFFu;
     uint64_t request_lo = 0u;
     uint32_t request_hi = 0u;
@@ -886,7 +1028,16 @@ struct OutfitSlotStripResult {
 
 [[nodiscard]] OutfitSlotStripResult strip_ped_outfit_slot(const natives::Invoker& inv,
                                                          vise::NativeHandle ped,
-                                                         uint32_t menu_tag_hash) noexcept;
+                                                         uint32_t menu_tag_hash,
+                                                         bool preserve_modeled_base_parts = true) noexcept;
+
+// Ensures a humanoid ped has visible modeled base anatomy items (bodynipples / bodygenitals)
+// equipped after stripping a top or bottom clothing layer, preserving any skin-matched anatomy
+// items already worn by the ped (e.g. nudist NPCs).
+[[nodiscard]] bool ensure_ped_modeled_base_parts(const natives::Invoker& inv,
+                                                 vise::NativeHandle ped,
+                                                 bool need_top,
+                                                 bool need_bottom) noexcept;
 
 // Reads the live outfit item hashes currently worn by `ped` from g_OutfitCollectionPool
 // via COPY_PED_OUTFIT_TO_COLLECTION without mutating the ped. Returns false offline or if
@@ -963,6 +1114,13 @@ struct PedPoolSnapshot {
 
 // Resolves ped bodyType (0 if *(u32*)(modelInfo+0x264) == 0xF6A70676 else 1).
 [[nodiscard]] bool read_ped_body_type(vise::NativeHandle ped, uint32_t& out_body_type) noexcept;
+
+// Writes the CPedECS_C12 personality override slot (+0x60) and applies `personality_hash`
+// via the 1.0.2.1 core setter (0x00B4B170) without the IsPlayer guard in PED::_SET_PED_PERSONALITY.
+// Used when morphing into a humanoid NPC so player gun-holding animations, melee moveset,
+// and combat locomotion stay intact while keeping the NPC's 3D model and relationship group.
+[[nodiscard]] bool apply_player_personality_override(vise::NativeHandle ped,
+                                                     uint32_t personality_hash) noexcept;
 
 // SEH-guarded walk of COutfitManager::g_PresetOutfitCatalog (0x0AB567B8 / 0x0AB567C0).
 [[nodiscard]] std::vector<LiveOutfitPresetEntry> enumerate_loaded_outfit_presets(size_t max_entries = 256u) noexcept;

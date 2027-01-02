@@ -132,10 +132,10 @@ internal sealed partial class SelfArea
         var wish = Vector3.Zero;
         if (!_menu.Typing())
         {
-            if (Context.IsKeyDown('W')) wish += forward;
-            if (Context.IsKeyDown('S')) wish -= forward;
-            if (Context.IsKeyDown('D')) wish += right;
-            if (Context.IsKeyDown('A')) wish -= right;
+            if (_menu.FlightDown('W')) wish += forward;
+            if (_menu.FlightDown('S')) wish -= forward;
+            if (_menu.FlightDown('D')) wish += right;
+            if (_menu.FlightDown('A')) wish -= right;
             if (Context.IsKeyDown(32)) wish.Z += 1;
             if (Context.IsKeyDown(17)) wish.Z -= 1;
         }

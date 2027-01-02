@@ -59,6 +59,7 @@ internal sealed partial class ShellArea : IMenuArea
         _elapsed += seconds;
         PollInput(seconds);
         TickBridge();
+        PollWaypoint();
         TickPause();
         SyncPins(seconds);
         long afterInput = Stopwatch.GetTimestamp();

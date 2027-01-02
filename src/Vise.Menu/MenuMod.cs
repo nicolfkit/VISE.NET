@@ -31,12 +31,22 @@ public sealed class MenuMod : ViseMod
             Context.Log("VISE Menu needs natives and target build 1.0.2.1. Gameplay features remain inactive.", LogLevel.Warn);
             return;
         }
-        GuardSavedToggles();
+        bool interrupted = GuardSavedToggles();
         ReadInputOverride();
+        _vehicleSaved = Settings.VehicleGodMode || Settings.Seatbelt;
         _menu = new(Context, Settings);
+        _menu.Starts.Suppressed = interrupted;
+        _menu.Starts.Arm = Arm;
         _menu.RegisterAreas();
+        Menu.AdoptCoreLanguage(Settings, Path.GetFullPath(Path.Combine(Context.ConfigDirectory, "..", "ViseMenu.json")),
+            _menu.Translator);
+        if (_menu.Starts.AppliesAnything) Guard();
         if (Context.HasCapability("events"))
+        {
             Context.Subscribe("vise.menu.open", (_, _) => _openRequested = true);
+            Context.Subscribe("vise.language", (_, payload) => _menu?.UseCoreLanguage(payload));
+            Context.Subscribe("vise.luau.package_skipped", (_, payload) => _menu?.PackageSkipped(payload));
+        }
     }
 
     // The runner's vise.ini sits beside the game or in the folder holding plugins/ and dotnet/.
@@ -56,31 +66,60 @@ public sealed class MenuMod : ViseMod
             Context.Log("Could not update lock_game_input in vise.ini", LogLevel.Warn);
     }
 
-    private void GuardSavedToggles()
+    // True when the previous start did not finish applying saved toggles.
+    private bool GuardSavedToggles()
     {
         if (!Settings.PersistToggles)
             Settings.ClearSavedToggles();
+        bool interrupted = false;
         try
         {
             if (File.Exists(Marker))
             {
+                interrupted = true;
                 Settings.ClearSavedToggles();
                 File.Delete(Marker);
                 Context.Log("Previous settings application was interrupted. Saved gameplay toggles disabled.", LogLevel.Warn);
             }
             if (Settings.AnySavedToggle)
-            {
-                Directory.CreateDirectory(Context.ConfigDirectory);
-                File.WriteAllText(Marker, "Applying saved gameplay toggles");
-                _guard = true;
-            }
+                Guard();
         }
         catch (Exception ex)
         {
             Settings.ClearSavedToggles();
             Context.Log($"Cannot guard saved toggles. Starting with them off. {ex.Message}", LogLevel.Warn);
+            return true;
+        }
+        return interrupted;
+    }
+
+    private void Guard()
+    {
+        if (_guard)
+            return;
+        try
+        {
+            Directory.CreateDirectory(Context.ConfigDirectory);
+            File.WriteAllText(Marker, "Applying saved gameplay toggles");
+            _guard = true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            if (_menu != null) _menu.Starts.Suppressed = true;
+            Settings.ClearSavedToggles();
+            Context.Log($"Cannot guard saved toggles. Starting with them off. {ex.Message}", LogLevel.Warn);
         }
     }
+
+    // The marker covers 60 seconds after each application, however late it comes.
+    private bool Arm()
+    {
+        _elapsed = 0;
+        Guard();
+        return _guard;
+    }
+
+    private bool _savedApplied, _vehicleSaved, _vehicleApplied;
 
     private void ClearGuard()
     {
@@ -103,6 +142,19 @@ public sealed class MenuMod : ViseMod
             _menu.Show();
         }
         double dt = double.IsFinite(dtSeconds) ? Math.Max(0, dtSeconds) : 0;
+        // The saved toggles in the settings take effect when there first is a player.
+        if (!_savedApplied && Settings.AnySavedToggle && _menu.Player().IsValid)
+        {
+            _savedApplied = true;
+            Arm();
+        }
+        // Vehicle toggles take effect later still: when the player first is in a vehicle.
+        if (!_vehicleApplied && (_vehicleSaved || _menu.Starts.SwitchedOnVehicle) &&
+            _menu.Player() is { IsValid: true } player && _menu.Entities.Vehicle(player).IsValid)
+        {
+            _vehicleApplied = true;
+            Arm();
+        }
         _menu.Tick(dt);
         SaveInputOverride();
         _elapsed += dt;
